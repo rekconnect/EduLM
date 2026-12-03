@@ -531,7 +531,7 @@
     "fieldEmergencyContactHint": "Name + phone of someone reachable in an emergency.",
     "fieldInternalNotes": "Notes (admin only)",
     "fieldInternalNotesHint": "Admin-only notes, not visible to parents.",
-    "searchOutsideYear": "{count, plural, one {# other student matches} other {# other students match}} outside year {year}: not enrolled in a class that year yet.",
+    "searchOutsideYear": "{count, plural, one {# other student matches} other {# other students match}} outside year {year}: no class enrolment in that year.",
     "searchOutsideYearAction": "Show all years"
   },
   "classes": {
@@ -1693,13 +1693,14 @@
     "separateCodeOpenDossier": "This parent has a dossier in progress: its address and consents are attached to this family code. Separate the code once the dossier is decided.",
     "searchOutsideYear": "{count, plural, one {# other parent matches} other {# other parents match}} outside year {year}: none of their children is enrolled in a class that year.",
     "searchOutsideYearAction": "Show all years",
-    "regroupNotice": "This child and its parents are spread over several family codes. They can be regrouped under the parent principal's code {code}; code {removed}, which holds nothing else, will be removed.",
-    "regroupNoticeNoRemoval": "This child and its parents are not all under the same family code. They can be regrouped under the parent principal's code {code}.",
+    "regroupNotice": "This child and its parents are spread over several family codes. They can be regrouped under the primary parent's code {code}; {count, plural, one {code {removed}, which holds only this family, will be removed} other {codes {removed}, which hold only this family, will be removed}}.",
+    "regroupNoticeNoRemoval": "This child and its parents are not all under the same family code. They can be regrouped under the primary parent's code {code}.",
     "regroupAction": "Regroup the family under code {code}",
-    "regroupConfirm": "Regroup the child and its parents under family code {code}? Code {removed} will be removed and the child code recalculated.",
-    "regroupConfirmNoRemoval": "Regroup the child and its parents under family code {code}? The child code will be recalculated.",
+    "regroupConfirm": "Regroup this family under family code {code}? {removedCount, plural, =0 {} one {Code {removed} will be removed. } other {Codes {removed} will be removed. }}{recoded, plural, =0 {} one {One child gets a new child code. } other {# children get a new child code. }}This cannot be undone.",
     "regroupDone": "Family regrouped under code {code}.",
-    "regroupFailed": "The family could not be regrouped: its situation has changed. Reload the page."
+    "regroupFailed": "The family could not be regrouped: its situation has changed. Reload the page.",
+    "regroupDoneRecoded": "Family regrouped under code {code}. {count, plural, one {New child code} other {New child codes}}: {list}.",
+    "regroupBlockedHousehold": "This child and its parents are spread over several family codes. They cannot be regrouped under the primary parent's code {code} yet: {what, select, address {the recorded address is not the same from one code to the other} imageRights {the image-rights answers are not the same from one code to the other} other {the address and the image-rights answers are not the same from one code to the other}}. Make them match in the parents' records, then come back to this page."
   },
   "common": {
     "selectDate": "Select a date",

@@ -29,6 +29,7 @@ export function GuardianManager({
   availableParents,
   canEdit,
   regroup = null,
+  regroupBlocked = null,
 }: {
   studentId: string;
   guardians: GuardianRow[];
@@ -37,12 +38,22 @@ export function GuardianManager({
   /**
    * Set when the child and its parents sit under several family codes and can
    * be brought under the parent principal's code without losing anything.
+   * `recodedCount` = children whose child code changes with it.
    */
-  regroup?: { targetCode: string; emptiedCodes: string[] } | null;
+  regroup?: { targetCode: string; emptiedCodes: string[]; recodedCount: number } | null;
+  /**
+   * Set when they could be regrouped under `targetCode` if only the codes
+   * agreed about the household: what differs has to be settled by hand first.
+   */
+  regroupBlocked?: {
+    targetCode: string;
+    differs: "address" | "imageRights" | "both";
+  } | null;
 }) {
   const t = useTranslations("parents");
   const tCommon = useTranslations("common");
   const tStudents = useTranslations("students");
+  const tErrors = useTranslations("errors");
   const [pending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState("");
@@ -51,25 +62,43 @@ export function GuardianManager({
 
   function onRegroup() {
     if (!regroup || regrouping) return;
-    const removed = regroup.emptiedCodes.join(", ");
-    const question = removed
-      ? t("regroupConfirm", { code: regroup.targetCode, removed })
-      : t("regroupConfirmNoRemoval", { code: regroup.targetCode });
+    const question = t("regroupConfirm", {
+      code: regroup.targetCode,
+      removed: regroup.emptiedCodes.join(", "),
+      removedCount: regroup.emptiedCodes.length,
+      recoded: regroup.recodedCount,
+    });
     if (!window.confirm(question)) return;
     startRegroup(async () => {
       let result: Awaited<ReturnType<typeof regroupStudentFamily>>;
       try {
-        result = await regroupStudentFamily(studentId);
-      } catch {
-        result = { ok: false };
-      }
-      if (result.ok) {
-        toast.success(t("regroupDone", { code: result.targetCode ?? regroup.targetCode }), {
-          duration: 10000,
+        // What was just confirmed goes with the request: the server refuses
+        // to do anything else (the page may be stale, and there is no undo).
+        result = await regroupStudentFamily(studentId, {
+          targetCode: regroup.targetCode,
+          emptiedCodes: regroup.emptiedCodes,
         });
-      } else {
-        toast.error(t("regroupFailed"), { duration: 10000 });
+      } catch {
+        // A technical failure, not a refusal: nothing about the family changed.
+        toast.error(tErrors("generic"), { duration: 10000 });
+        return;
       }
+      if (!result.ok) {
+        toast.error(t("regroupFailed"), { duration: 10000 });
+        return;
+      }
+      const code = result.targetCode ?? regroup.targetCode;
+      const recoded = result.recoded ?? [];
+      toast.success(
+        recoded.length > 0
+          ? t("regroupDoneRecoded", {
+              code,
+              count: recoded.length,
+              list: recoded.map((r) => (r.from ? `${r.from} → ${r.to}` : r.to)).join(", "),
+            })
+          : t("regroupDone", { code }),
+        { duration: 15000 },
+      );
     });
   }
 
@@ -129,6 +158,7 @@ export function GuardianManager({
               ? t("regroupNotice", {
                   code: regroup.targetCode,
                   removed: regroup.emptiedCodes.join(", "),
+                  count: regroup.emptiedCodes.length,
                 })
               : t("regroupNoticeNoRemoval", { code: regroup.targetCode })}
           </p>
@@ -142,6 +172,16 @@ export function GuardianManager({
             {regrouping ? tCommon("loading") : t("regroupAction", { code: regroup.targetCode })}
           </Button>
         </div>
+      ) : canEdit && regroupBlocked ? (
+        <p
+          role="note"
+          className="rounded-md bg-[color:var(--muted)] px-3 py-2.5 text-sm text-[color:var(--muted-fg)]"
+        >
+          {t("regroupBlockedHousehold", {
+            code: regroupBlocked.targetCode,
+            what: regroupBlocked.differs,
+          })}
+        </p>
       ) : null}
       {guardians.length === 0 ? (
         <p className="text-sm text-[color:var(--muted-fg)]">{tStudents("noGuardians")}</p>

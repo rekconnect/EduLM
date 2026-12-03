@@ -199,6 +199,24 @@ export default async function StudentsPage({
     const PAGE_SIZE = 50;
     const totalMatching = await db.student.count({ where: whereClause });
     const pageCount = Math.max(1, Math.ceil(totalMatching / PAGE_SIZE));
+    // The year view only lists students enrolled in a class of that year. A
+    // search can also match students outside it — one just created and not
+    // placed in a class yet — who would otherwise look missing: count them so
+    // the page can say where they are. Same filters, minus the year (the
+    // second entry of AND above).
+    const hiddenByYear =
+      query && restrictToYear && selectedYearId && !classFilter && !isNewFilter
+        ? Math.max(
+            0,
+            (await db.student.count({
+              where: {
+                AND: (whereClause.AND as Prisma.StudentWhereInput[]).filter(
+                  (_, i) => i !== 1,
+                ),
+              },
+            })) - totalMatching,
+          )
+        : 0;
     const pageNum = (() => {
       const n = Number(pageParam);
       return Number.isInteger(n) && n > 0 ? Math.min(n, pageCount) : 1;
@@ -343,6 +361,24 @@ export default async function StudentsPage({
                     ? `· Élèves inscrits en ${selectedYear.label}`
                     : `· Tous les élèves — classe affichée pour ${selectedYear.label}`}
               {!selectedYear.isActive ? " · année non active" : ""}
+            </p>
+          ) : null}
+
+          {hiddenByYear > 0 ? (
+            <p
+              role="status"
+              className="rounded-md bg-[color:var(--color-warning-soft)] px-3 py-2 text-sm text-[color:var(--color-warning-soft-fg)]"
+            >
+              {t("searchOutsideYear", {
+                count: hiddenByYear,
+                year: selectedYear?.label ?? "",
+              })}{" "}
+              <Link
+                href={hrefWith(BASE, { ...preserve, scope: "all" })}
+                className="font-medium underline underline-offset-2"
+              >
+                {t("searchOutsideYearAction")}
+              </Link>
             </p>
           ) : null}
 

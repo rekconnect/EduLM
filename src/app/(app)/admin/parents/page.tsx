@@ -253,6 +253,23 @@ export default async function ParentsListPage({
     const PAGE_SIZE = 50;
     const totalMatching = await db.user.count({ where: whereClause });
     const pageCount = Math.max(1, Math.ceil(totalMatching / PAGE_SIZE));
+    // The year view only lists families with a child enrolled in a class of
+    // that year. A search can also match parents outside it — a family just
+    // created, a child not placed in a class yet — who would otherwise look
+    // missing: count them so the page can say where they are. The year
+    // condition is the first entry of AND when it is applied (see above).
+    const hiddenByYear =
+      query && restrictToYear && selectedYearId
+        ? Math.max(
+            0,
+            (await db.user.count({
+              where: {
+                ...whereClause,
+                AND: (whereClause.AND as Prisma.UserWhereInput[]).slice(1),
+              },
+            })) - totalMatching,
+          )
+        : 0;
     const pageNum = (() => {
       const n = Number(pageParam);
       return Number.isInteger(n) && n > 0 ? Math.min(n, pageCount) : 1;
@@ -446,6 +463,24 @@ export default async function ParentsListPage({
               </span>{" "}
               · Familles avec un enfant inscrit en {selectedYear.label}
               {!selectedYear.isActive ? " · année non active" : ""}
+            </p>
+          ) : null}
+
+          {hiddenByYear > 0 ? (
+            <p
+              role="status"
+              className="rounded-md bg-[color:var(--color-warning-soft)] px-3 py-2 text-sm text-[color:var(--color-warning-soft-fg)]"
+            >
+              {t("searchOutsideYear", {
+                count: hiddenByYear,
+                year: selectedYear?.label ?? "",
+              })}{" "}
+              <Link
+                href={hrefWith(BASE, { ...preserve, scope: "all" })}
+                className="font-medium underline underline-offset-2"
+              >
+                {t("searchOutsideYearAction")}
+              </Link>
             </p>
           ) : null}
 

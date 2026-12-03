@@ -528,7 +528,9 @@
     "fieldEmergencyContact": "جهة اتصال للطوارئ",
     "fieldEmergencyContactHint": "اسم ورقم هاتف شخص يمكن التواصل معه في حالة الطوارئ.",
     "fieldInternalNotes": "ملاحظات (للمسؤول فقط)",
-    "fieldInternalNotesHint": "ملاحظات داخلية لا تظهر للأهل."
+    "fieldInternalNotesHint": "ملاحظات داخلية لا تظهر للأهل.",
+    "searchOutsideYear": "{count, plural, one {تلميذ آخر مطابق} other {# تلاميذ آخرين مطابقين}} خارج السنة {year}: غير مسجّل في صف هذه السنة بعد.",
+    "searchOutsideYearAction": "عرض كل السنوات"
   },
   "classes": {
     "filterAll": "كل المستويات",
@@ -1686,7 +1688,9 @@
     "separateCodeConfirm": "هل تريد إخراج ولي الأمر هذا من رمز العائلة {code} وإنشاء رمز منفصل له؟",
     "separateCodeDone": "أصبح لولي الأمر هذا رمز عائلة خاص به: {code}.",
     "separateCodeError": "تعذّر فصل رمز العائلة.",
-    "separateCodeOpenDossier": "لدى ولي الأمر ملف قيد المعالجة: عنوانه وموافقاته مرتبطة برمز العائلة هذا. افصل الرمز بعد البتّ في الملف."
+    "separateCodeOpenDossier": "لدى ولي الأمر ملف قيد المعالجة: عنوانه وموافقاته مرتبطة برمز العائلة هذا. افصل الرمز بعد البتّ في الملف.",
+    "searchOutsideYear": "{count, plural, one {وليّ أمر آخر مطابق} other {# أولياء أمر آخرين مطابقين}} خارج السنة {year}: لا أحد من أبنائهم مسجّل في صف هذه السنة.",
+    "searchOutsideYearAction": "عرض كل السنوات"
   },
   "common": {
     "selectDate": "اختر تاريخاً",

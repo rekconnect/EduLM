@@ -26,7 +26,8 @@ import {
 
 export type SettingsResult =
   | { ok: true }
-  | { ok: false; error: string };
+  // `keys`: the field keys at fault, with error "duplicate-keys".
+  | { ok: false; error: string; keys?: string[] };
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -512,6 +513,7 @@ import {
   SUB_FIELD_TYPES,
   GUARDIAN_BOUND_PROPS,
   USER_BOUND_PROPS,
+  conflictingFieldKeys,
   parseEntityFieldsConfig,
   slugifyKey,
   type EntityType,
@@ -858,10 +860,23 @@ export async function updateEntityFieldsConfig(
     categoryIds.has(f.categoryId),
   );
 
-  // For non-select types, strip options to keep the JSON tidy.
+  // For types without an options list, strip options to keep the JSON tidy.
+  // multi_select has one (same textarea as select in the editor): stripping
+  // it emptied the choices of every multi-select on the next save.
   const finalFields = cleanedFields.map((f) =>
-    f.type === "select" ? f : { ...f, options: undefined },
+    f.type === "select" || f.type === "multi_select"
+      ? f
+      : { ...f, options: undefined },
   );
+
+  // A key is where a field's answers are stored: two fields on one key would
+  // share a value, and a fiche save (keyed by field key) would also reach the
+  // twin — the login e-mail, if that one is bound to it. Refused, never
+  // renamed here: a key that already holds answers must not move.
+  const clashes = conflictingFieldKeys(finalFields);
+  if (clashes.length > 0) {
+    return { ok: false, error: "duplicate-keys", keys: clashes };
+  }
 
   const next = {
     categories: parsed.data.categories,

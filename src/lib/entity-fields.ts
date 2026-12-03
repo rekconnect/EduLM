@@ -502,6 +502,49 @@ export function slugifyKey(label: string): string {
 }
 
 /**
+ * Keys (or ids) claimed by more than one field of a config — each listed once.
+ *
+ * A field's answers are stored under its key (fiche, imports) and under its
+ * id (inscription forms), so both are storage slots. Two fields on one slot
+ * read and overwrite each other's value, and a save keyed by field key (the
+ * fiche's pencils) cannot tell them apart: a custom "E-mail" field sharing its
+ * key with the field bound to the login e-mail would rewrite the login. A
+ * config is only safe to save when this returns nothing.
+ */
+export function conflictingFieldKeys(
+  fields: ReadonlyArray<Pick<FieldDef, "id" | "key">>,
+): string[] {
+  const claims = new Map<string, number>();
+  for (const f of fields) {
+    // A Set: id === key (Dars-seeded fields) is one slot, claimed once.
+    for (const slot of new Set([f.id, f.key.trim()])) {
+      if (slot) claims.set(slot, (claims.get(slot) ?? 0) + 1);
+    }
+  }
+  return [...claims].filter(([, n]) => n > 1).map(([slot]) => slot);
+}
+
+/**
+ * `base`, or `base_2`, `base_3`… — the first that no field in `others` uses
+ * as its key or id. Only for a field that is being created: a saved field
+ * keeps its key, since its stored answers live under it.
+ */
+export function uniqueFieldKey(
+  base: string,
+  others: ReadonlyArray<Pick<FieldDef, "id" | "key">>,
+): string {
+  if (!base) return base;
+  const taken = new Set<string>();
+  for (const o of others) {
+    taken.add(o.id);
+    taken.add(o.key.trim());
+  }
+  let key = base;
+  for (let n = 2; taken.has(key); n++) key = `${base}_${n}`;
+  return key;
+}
+
+/**
  * Whether a field should appear on the parent dossier form, given whether this
  * is a re-inscription (renewal). `formHidden` always hides it; otherwise the
  * renewal/inscription-specific flag decides.

@@ -34,7 +34,9 @@ import {
   SUB_FIELD_TYPES,
   PRESET_LOOKUP_TYPES,
   USER_BOUND_PROPS,
+  conflictingFieldKeys,
   slugifyKey,
+  uniqueFieldKey,
   type DossierBoundProp,
   type EntityFieldsConfig,
   type EntityType,
@@ -92,6 +94,11 @@ export function FieldsConfigForm({
     return defaults.map((c) => ({ ...c, id: newId() }));
   });
   const [fields, setFields] = useState<FieldDef[]>(initial.fields);
+  // Fields that exist in the saved config. Their key is where their answers
+  // are stored, so it never changes on its own (see updateField).
+  const [savedIds, setSavedIds] = useState<Set<string>>(
+    () => new Set(initial.fields.map((f) => f.id)),
+  );
 
   // Track which categories are expanded — collapsed by default keeps the
   // page calm; admin opens what they need.
@@ -160,9 +167,22 @@ export function FieldsConfigForm({
       prev.map((f) => {
         if (f.id !== id) return f;
         const next = { ...f, ...patch };
-        // Auto-slug key from label until the admin manually edits the key.
-        if (patch.label !== undefined && (!f.key || f.key === slugifyKey(f.label))) {
-          next.key = slugifyKey(patch.label);
+        // Auto-slug the key from the label while the field is being created,
+        // until the admin types a key of their own. The slug gets a suffix
+        // (e_mail_2) when another field already uses it, so two fields never
+        // end up on one key. A saved field keeps its key: its stored answers
+        // live under it, and a label edit must not move them.
+        if (
+          patch.label !== undefined &&
+          patch.key === undefined &&
+          !savedIds.has(id)
+        ) {
+          const others = prev.filter((o) => o.id !== id);
+          const autoKey = (label: string) =>
+            uniqueFieldKey(slugifyKey(label), others);
+          if (!f.key || f.key === autoKey(f.label)) {
+            next.key = autoKey(patch.label);
+          }
         }
         return next;
       }),
@@ -231,6 +251,26 @@ export function FieldsConfigForm({
     return fields.filter((f) => f.id !== currentFieldId);
   }
 
+  // Fields whose key another field already claims (as its key or its id) →
+  // the label of that other field, shown under the key input. Only a key
+  // typed by hand can get here: the auto-slug avoids taken keys. Unlabelled
+  // fields are not saved (see onSubmit), so they claim nothing.
+  const keyClashes = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const f of fields) {
+      const key = f.key.trim();
+      if (!key) continue;
+      const other = fields.find(
+        (o) =>
+          o.id !== f.id &&
+          o.label.trim().length > 0 &&
+          (o.key.trim() === key || o.id === key),
+      );
+      if (other) out.set(f.id, other.label.trim());
+    }
+    return out;
+  }, [fields]);
+
   function onSubmit() {
     // Drop incomplete fields (no label) — the save schema requires a label, so
     // an unfinished "+ champ" would otherwise fail the whole save. Also drop
@@ -244,6 +284,11 @@ export function FieldsConfigForm({
     // admin arranged it. The previous flat-index approach silently broke
     // per-category ordering whenever fields lived in multiple categories.
     const perCategoryCounter = new Map<string, number>();
+    // Keys and ids already claimed, so that a key derived below for a field
+    // left without one never lands on another field's.
+    const claimed: Array<Pick<FieldDef, "id" | "key">> = usableFields.map(
+      (f) => ({ id: f.id, key: f.key }),
+    );
     const orderedFields = [...usableFields]
       .sort((a, b) => a.order - b.order)
       .map((f) => {
@@ -251,14 +296,33 @@ export function FieldsConfigForm({
         perCategoryCounter.set(f.categoryId, idx + 1);
         // Guarantee a non-empty key: a non-Latin label (e.g. Arabic "الاسم")
         // slugifies to "", which would fail the save schema's key.min(1).
-        const derived = (f.key || slugifyKey(f.label)).trim();
+        let key = f.key.trim();
+        if (!key) {
+          key =
+            uniqueFieldKey(
+              slugifyKey(f.label),
+              claimed.filter((c) => c.id !== f.id),
+            ) || `field_${f.id}`;
+          claimed.push({ id: f.id, key });
+        }
         return {
           ...f,
           order: idx,
-          key: derived || `field_${f.id}`,
+          key,
           label: f.label.trim(),
         };
       });
+
+    // Two fields on one key would share a stored value — and a fiche save
+    // could reach the wrong one. Only keys typed by hand (or duplicates that
+    // were already saved) get here; the server refuses them too.
+    const clashes = conflictingFieldKeys(orderedFields);
+    if (clashes.length > 0) {
+      toast.error(
+        t("fieldsConfig.duplicateKeysError", { keys: clashes.join(", ") }),
+      );
+      return;
+    }
 
     const fd = new FormData();
     const payload = {
@@ -273,8 +337,26 @@ export function FieldsConfigForm({
     fd.append("config", JSON.stringify(payload));
     startTransition(async () => {
       const result = await updateEntityFieldsConfig(fd);
-      if (result.ok) toast.success(t("fieldsConfig.saved"));
-      else toast.error(t("fieldsConfig.saveError"));
+      if (result.ok) {
+        toast.success(t("fieldsConfig.saved"));
+        // These fields are now saved config: a later label edit leaves their
+        // key alone. One that was left blank takes the key derived for it
+        // above (anything typed since the click is kept).
+        const savedKeys = new Map(orderedFields.map((f) => [f.id, f.key]));
+        setSavedIds(new Set(savedKeys.keys()));
+        setFields((prev) =>
+          prev.map((f) => {
+            const key = savedKeys.get(f.id);
+            return key !== undefined && !f.key.trim() ? { ...f, key } : f;
+          }),
+        );
+      } else if (result.error === "duplicate-keys") {
+        toast.error(
+          t("fieldsConfig.duplicateKeysError", {
+            keys: (result.keys ?? []).join(", "),
+          }),
+        );
+      } else toast.error(t("fieldsConfig.saveError"));
     });
   }
 
@@ -516,6 +598,7 @@ export function FieldsConfigForm({
                             isLast={fIdx === catFields.length - 1}
                             referenceable={referenceableFields(f.id)}
                             categories={categories}
+                            keyClash={keyClashes.get(f.id)}
                             onUpdate={(patch) => updateField(f.id, patch)}
                             onRemove={() => removeField(f.id)}
                             onMove={(dir) => moveField(f.id, dir)}
@@ -565,6 +648,7 @@ export function FieldsConfigForm({
                 isLast={activeIdx === activeCatFields.length - 1}
                 referenceable={referenceableFields(activeField.id)}
                 categories={categories}
+                keyClash={keyClashes.get(activeField.id)}
                 onUpdate={(patch) => updateField(activeField.id, patch)}
                 onRemove={() => {
                   removeField(activeField.id);
@@ -831,6 +915,7 @@ function FieldRow({
   referenceable,
   categories,
   parentFieldOptions,
+  keyClash,
   onUpdate,
   onRemove,
   onMove,
@@ -845,6 +930,8 @@ function FieldRow({
   isLast: boolean;
   referenceable: FieldDef[];
   categories: FieldCategory[];
+  /** Label of another field that already uses this field's key, if any. */
+  keyClash?: string;
   onUpdate: (patch: Partial<FieldDef>) => void;
   onRemove: () => void;
   onMove: (dir: -1 | 1) => void;
@@ -852,6 +939,9 @@ function FieldRow({
 }) {
   const t = useTranslations("settings");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  // A clashing key keeps the advanced panel open: the key input (and its
+  // error) live in it, and the config cannot be saved until it is changed.
+  const advancedOpen = showAdvanced || Boolean(keyClash);
   const showOptions = field.type === "select" || field.type === "multi_select";
   const showRepeater = field.type === "repeater";
   const isPreset = PRESET_LOOKUP_TYPES.has(field.type);
@@ -1153,10 +1243,10 @@ function FieldRow({
         className="mt-2 inline-flex items-center gap-1 text-xs text-[color:var(--color-foreground-muted)] transition-colors hover:text-[color:var(--color-foreground)]"
       >
         <Settings2 className="size-3" aria-hidden />
-        {showAdvanced ? t("fieldsConfig.hideAdvanced") : t("fieldsConfig.showAdvanced")}
+        {advancedOpen ? t("fieldsConfig.hideAdvanced") : t("fieldsConfig.showAdvanced")}
       </button>
 
-      {showAdvanced ? (
+      {advancedOpen ? (
         <div className="mt-2 grid gap-2 rounded-md border border-[color:var(--color-border-subtle)] bg-[color:var(--color-surface-sunken)]/60 p-3 sm:grid-cols-2">
           <Field
             label={t("fieldsConfig.moveToCategory")}
@@ -1179,6 +1269,11 @@ function FieldRow({
             label={t("fieldsConfig.key")}
             htmlFor={`key-${field.id}`}
             hint={t("fieldsConfig.keyHint")}
+            error={
+              keyClash
+                ? t("fieldsConfig.keyTaken", { other: keyClash })
+                : undefined
+            }
           >
             <Input
               id={`key-${field.id}`}
@@ -1186,6 +1281,7 @@ function FieldRow({
               onChange={(e) => onUpdate({ key: e.target.value })}
               className="font-mono text-xs"
               maxLength={80}
+              aria-invalid={keyClash ? true : undefined}
             />
           </Field>
           <Field label={t("fieldsConfig.hint")} htmlFor={`hint-${field.id}`}>

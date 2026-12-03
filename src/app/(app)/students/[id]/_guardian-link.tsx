@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import {
   linkGuardianToStudent,
+  regroupStudentFamily,
   unlinkGuardianFromStudent,
 } from "@/app/(app)/admin/parents/_actions";
 
@@ -27,11 +28,17 @@ export function GuardianManager({
   guardians,
   availableParents,
   canEdit,
+  regroup = null,
 }: {
   studentId: string;
   guardians: GuardianRow[];
   availableParents: ParentOption[];
   canEdit: boolean;
+  /**
+   * Set when the child and its parents sit under several family codes and can
+   * be brought under the parent principal's code without losing anything.
+   */
+  regroup?: { targetCode: string; emptiedCodes: string[] } | null;
 }) {
   const t = useTranslations("parents");
   const tCommon = useTranslations("common");
@@ -40,6 +47,31 @@ export function GuardianManager({
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState("");
   const [primary, setPrimary] = useState(false);
+  const [regrouping, startRegroup] = useTransition();
+
+  function onRegroup() {
+    if (!regroup || regrouping) return;
+    const removed = regroup.emptiedCodes.join(", ");
+    const question = removed
+      ? t("regroupConfirm", { code: regroup.targetCode, removed })
+      : t("regroupConfirmNoRemoval", { code: regroup.targetCode });
+    if (!window.confirm(question)) return;
+    startRegroup(async () => {
+      let result: Awaited<ReturnType<typeof regroupStudentFamily>>;
+      try {
+        result = await regroupStudentFamily(studentId);
+      } catch {
+        result = { ok: false };
+      }
+      if (result.ok) {
+        toast.success(t("regroupDone", { code: result.targetCode ?? regroup.targetCode }), {
+          duration: 10000,
+        });
+      } else {
+        toast.error(t("regroupFailed"), { duration: 10000 });
+      }
+    });
+  }
 
   function onLink(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -87,6 +119,30 @@ export function GuardianManager({
 
   return (
     <div className="space-y-3">
+      {canEdit && regroup ? (
+        <div
+          role="note"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-[color:var(--color-warning-soft)] px-3 py-2.5 text-sm text-[color:var(--color-warning-soft-fg)]"
+        >
+          <p className="min-w-0 flex-1">
+            {regroup.emptiedCodes.length > 0
+              ? t("regroupNotice", {
+                  code: regroup.targetCode,
+                  removed: regroup.emptiedCodes.join(", "),
+                })
+              : t("regroupNoticeNoRemoval", { code: regroup.targetCode })}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={regrouping}
+            onClick={onRegroup}
+          >
+            {regrouping ? tCommon("loading") : t("regroupAction", { code: regroup.targetCode })}
+          </Button>
+        </div>
+      ) : null}
       {guardians.length === 0 ? (
         <p className="text-sm text-[color:var(--muted-fg)]">{tStudents("noGuardians")}</p>
       ) : (

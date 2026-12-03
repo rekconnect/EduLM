@@ -167,18 +167,23 @@ export type FamilyPlacement =
   | { kind: "child-placed"; code: string }
   | { kind: "not-found" };
 
-/** Family columns that hold what a household told the school. */
-const HOUSEHOLD_COLUMNS = [
+/** The address a household gave the school. */
+const ADDRESS_COLUMNS = [
   "addressStreet",
   "addressHood",
   "addressPostal",
   "addressCity",
   "addressCountry",
+] as const;
+/** Its image-rights answers. */
+const IMAGE_RIGHTS_COLUMNS = [
   "imageRightsSite",
   "imageRightsBook",
   "imageRightsSocial",
   "imageRightsRadio",
 ] as const;
+/** Family columns that hold what a household told the school. */
+const HOUSEHOLD_COLUMNS = [...ADDRESS_COLUMNS, ...IMAGE_RIGHTS_COLUMNS] as const;
 
 /** A dossier the school has not decided yet. */
 export const OPEN_DOSSIER_STATUSES = [
@@ -413,25 +418,71 @@ export async function linkStudentToGuardianFamily(
 
 /** Why a family cannot be regrouped automatically. */
 export type RegroupBlocker =
-  /** The child has no parent principal, or that parent has no family code. */
+  /** No parent principal (or two of them), or that parent has no family code. */
   | "no-principal"
   /** The child and all its parents already sit under the principal's code. */
   | "nothing-to-do"
   /**
    * A code that would be emptied also holds someone who is not part of this
-   * child's family: a parent who is not this child's, or a child who is not
-   * the principal's. (A parent with children from two unions, for instance.)
+   * child's family: a parent who is not this child's, a child who is not the
+   * principal's, or a child whose own parent principal stays under another
+   * code.
    */
   | "other-people"
+  /** A parent who would change code also has a child under a third code. */
+  | "children-elsewhere"
   /** A child that would change code already has invoices under its code. */
   | "invoices"
-  /** A child that would change code carries a code imported from Dars. */
+  /** A child, or a whole code, that would change comes from the Dars import. */
   | "dars-child"
+  /** A child with no family that nevertheless carries a child code. */
+  | "orphan-code"
   /** A parent that would change code has a dossier in progress. */
-  | "open-dossier";
+  | "open-dossier"
+  /**
+   * The codes contradict each other about the household — two addresses, or
+   * two sets of image-rights answers. Regrouping would have to drop one, so
+   * someone has to make them agree first. Checked LAST: it means everything
+   * else is fine.
+   */
+  | "household-data"
+  /** The family is no longer what the admin was shown and agreed to. */
+  | "changed";
+
+/** What the codes disagree on, for a `household-data` blocker. */
+export type HouseholdDifference = "address" | "imageRights" | "both";
+
+type AddressColumn = (typeof ADDRESS_COLUMNS)[number];
+type ImageRightsColumn = (typeof IMAGE_RIGHTS_COLUMNS)[number];
+type HouseholdRow = Record<AddressColumn, string | null> &
+  Record<ImageRightsColumn, boolean | null> & {
+    imageRightsAnsweredAt: Date | null;
+  };
+type HouseholdFill = Partial<Record<AddressColumn, string>> &
+  Partial<Record<ImageRightsColumn, boolean>> & {
+    imageRightsAnsweredAt?: Date;
+  };
+
+const HOUSEHOLD_SELECT = {
+  addressStreet: true,
+  addressHood: true,
+  addressPostal: true,
+  addressCity: true,
+  addressCountry: true,
+  imageRightsSite: true,
+  imageRightsBook: true,
+  imageRightsSocial: true,
+  imageRightsRadio: true,
+  imageRightsAnsweredAt: true,
+} as const;
 
 export type RegroupPlan =
-  | { ok: false; blocker: RegroupBlocker }
+  | {
+      ok: false;
+      blocker: RegroupBlocker;
+      /** With `household-data`: where everyone would go, and what differs. */
+      household?: { targetCode: string; differs: HouseholdDifference };
+    }
   | {
       ok: true;
       targetFamilyId: string;
@@ -444,9 +495,46 @@ export type RegroupPlan =
       movedGuardians: Array<{ guardianId: string; userId: string }>;
       /** Children who change code, with the code they carry today. */
       movedStudents: Array<{ studentId: string; currentChildCode: string | null }>;
+      /**
+       * Address and image-rights columns the principal's code does not have
+       * and an emptied code does: they are carried over.
+       */
+      householdFill: HouseholdFill;
     };
 
+export type RegroupOptions = {
+  /**
+   * The tenant's household answer fields (building, floor… — the address
+   * details of which every parent of a family holds a copy). When given, the
+   * copies are checked like the address columns, and the regrouping gives the
+   * family's value to every parent who lacks it.
+   */
+  answerFields?: ReadonlyArray<{ id: string; key: string }>;
+};
+
 type FamilyClient = Prisma.TransactionClient;
+
+const isFilled = (v: string | null | undefined): v is string =>
+  typeof v === "string" && v.trim() !== "";
+
+/** Compared without regard to case or spacing: "Imm. A" is "imm.  a". */
+const normalized = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** A stored answer of a household field: id slot first, then key slot. */
+function answerOf(raw: unknown, field: { id: string; key: string }): string {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "";
+  const rec = raw as Record<string, unknown>;
+  const v = rec[field.id] ?? rec[field.key];
+  return (typeof v === "string" ? v : v == null ? "" : String(v)).trim();
+}
+
+/** Rank of a child inside its family: the number its child code ends with. */
+function kidRank(familyCode: string, customAnswers: unknown): number {
+  const code = readKidCode(customAnswers);
+  if (!code || !code.startsWith(familyCode)) return Number.MAX_SAFE_INTEGER;
+  const suffix = code.slice(familyCode.length);
+  return /^\d+$/.test(suffix) ? Number(suffix) : Number.MAX_SAFE_INTEGER;
+}
 
 /**
  * What regrouping `studentId`'s family would do, without doing it.
@@ -458,20 +546,25 @@ type FamilyClient = Prisma.TransactionClient;
  * codes under the principal's code, and removes the codes left empty.
  *
  * It only ever proposes a regrouping that loses nothing and surprises nobody:
- * every code to be emptied must hold nothing but this family (see
- * `RegroupBlocker`).
+ * every code to be emptied must hold nothing but this family, and nothing the
+ * codes know about the household may contradict (see `RegroupBlocker`).
  */
 async function computeRegroupPlan(
   client: FamilyClient,
   studentId: string,
+  opts: RegroupOptions = {},
 ): Promise<RegroupPlan> {
+  const blocked = (blocker: RegroupBlocker): RegroupPlan => ({ ok: false, blocker });
+
   const student = await client.student.findUnique({
     where: { id: studentId },
     select: {
       id: true,
       tenantId: true,
       familyId: true,
+      darsStudentId: true,
       customAnswers: true,
+      _count: { select: { invoices: true } },
       guardianLinks: {
         select: {
           isPrimary: true,
@@ -482,19 +575,23 @@ async function computeRegroupPlan(
       },
     },
   });
-  if (!student) return { ok: false, blocker: "no-principal" };
+  if (!student) return blocked("no-principal");
   const links = student.guardianLinks.filter(
     (l) => l.guardian.tenantId === student.tenantId,
   );
-  const principal = links.find((l) => l.isPrimary)?.guardian;
-  if (!principal?.familyId) return { ok: false, blocker: "no-principal" };
+  // Exactly one parent carries the code. With two marked principal, which
+  // code is the family's is not for this function to pick.
+  const principals = links.filter((l) => l.isPrimary);
+  if (principals.length !== 1) return blocked("no-principal");
+  const principal = principals[0]!.guardian;
+  if (!principal.familyId) return blocked("no-principal");
   const targetFamilyId = principal.familyId;
   const target = await client.family.findUnique({
     where: { id: targetFamilyId },
-    select: { code: true, tenantId: true },
+    select: { code: true, tenantId: true, ...HOUSEHOLD_SELECT },
   });
   if (!target || target.tenantId !== student.tenantId) {
-    return { ok: false, blocker: "no-principal" };
+    return blocked("no-principal");
   }
 
   const linkedGuardianIds = new Set(links.map((l) => l.guardian.id));
@@ -514,71 +611,187 @@ async function computeRegroupPlan(
   for (const l of links) {
     if (!l.guardian.familyId) movedGuardians.set(l.guardian.id, l.guardian.userId);
   }
-  if (!student.familyId) movedStudents.set(student.id, readKidCode(student.customAnswers));
+  if (!student.familyId) {
+    // A child without a family normally has nothing yet: it joins and gets
+    // its first child code. Whatever already hangs on it is not rewritten.
+    if (student.darsStudentId != null) return blocked("dars-child");
+    if (student._count.invoices > 0) return blocked("invoices");
+    if (readKidCode(student.customAnswers)) return blocked("orphan-code");
+    movedStudents.set(student.id, null);
+  }
 
-  const emptiedCodes: string[] = [];
-  for (const familyId of sourceIds) {
+  const sources: Array<HouseholdRow & { code: string; createdAt: Date }> = [];
+  for (const familyId of [...sourceIds].sort()) {
     const source = await client.family.findUnique({
       where: { id: familyId },
       select: {
         code: true,
         tenantId: true,
+        createdAt: true,
+        darsRootParentId: true,
+        ...HOUSEHOLD_SELECT,
         guardians: { select: { id: true, userId: true } },
         students: {
           select: {
             id: true,
+            createdAt: true,
             darsStudentId: true,
             customAnswers: true,
-            guardianLinks: { select: { guardianId: true } },
+            guardianLinks: {
+              select: {
+                guardianId: true,
+                isPrimary: true,
+                guardian: { select: { familyId: true } },
+              },
+            },
             _count: { select: { invoices: true } },
           },
         },
       },
     });
     if (!source || source.tenantId !== student.tenantId) {
-      return { ok: false, blocker: "other-people" };
+      return blocked("other-people");
     }
+    // A code the Dars import owns would come back at the next import.
+    if (source.darsRootParentId != null) return blocked("dars-child");
     // Only this child's own parents…
     if (source.guardians.some((g) => !linkedGuardianIds.has(g.id))) {
-      return { ok: false, blocker: "other-people" };
+      return blocked("other-people");
     }
-    // …and only children of the parent principal.
-    if (
-      source.students.some(
-        (s) => !s.guardianLinks.some((gl) => gl.guardianId === principal.id),
-      )
-    ) {
-      return { ok: false, blocker: "other-people" };
+    for (const s of source.students) {
+      // …only children of the parent principal…
+      if (!s.guardianLinks.some((gl) => gl.guardianId === principal.id)) {
+        return blocked("other-people");
+      }
+      // …whose own parent principal ends up under the same code too: a child
+      // must never be filed under a code its principal does not carry.
+      const strayPrincipal = s.guardianLinks.some((gl) => {
+        if (!gl.isPrimary || gl.guardianId === principal.id) return false;
+        const fam = gl.guardian.familyId;
+        return fam
+          ? fam !== targetFamilyId && !sourceIds.has(fam)
+          : !linkedGuardianIds.has(gl.guardianId);
+      });
+      if (strayPrincipal) return blocked("other-people");
     }
     if (source.students.some((s) => s._count.invoices > 0)) {
-      return { ok: false, blocker: "invoices" };
+      return blocked("invoices");
     }
     if (source.students.some((s) => s.darsStudentId != null)) {
-      return { ok: false, blocker: "dars-child" };
+      return blocked("dars-child");
     }
-    const openDossiers = await client.application.count({
-      where: {
-        submittedByUserId: { in: source.guardians.map((g) => g.userId) },
-        status: { in: [...OPEN_DOSSIER_STATUSES] },
-      },
-    });
-    if (openDossiers > 0) return { ok: false, blocker: "open-dossier" };
 
-    emptiedCodes.push(source.code);
+    sources.push(source);
     for (const g of source.guardians) movedGuardians.set(g.id, g.userId);
-    for (const s of source.students) {
-      movedStudents.set(s.id, readKidCode(s.customAnswers));
-    }
+    // Elder first: the children keep their order under the new code.
+    const kids = [...source.students].sort(
+      (a, b) =>
+        kidRank(source.code, a.customAnswers) - kidRank(source.code, b.customAnswers) ||
+        a.createdAt.getTime() - b.createdAt.getTime() ||
+        a.id.localeCompare(b.id),
+    );
+    for (const s of kids) movedStudents.set(s.id, readKidCode(s.customAnswers));
   }
 
   if (movedGuardians.size === 0 && movedStudents.size === 0) {
-    return { ok: false, blocker: "nothing-to-do" };
+    return blocked("nothing-to-do");
   }
+
+  const movingGuardianIds = [...movedGuardians.keys()];
+  if (movingGuardianIds.length > 0) {
+    // A parent who also has a child under a third code belongs to neither
+    // family more than to the other: left alone, as when linking.
+    const elsewhere = await client.studentGuardian.count({
+      where: {
+        guardianId: { in: movingGuardianIds },
+        student: {
+          familyId: { not: null, notIn: [targetFamilyId, ...sourceIds] },
+        },
+      },
+    });
+    if (elsewhere > 0) return blocked("children-elsewhere");
+    // A dossier in progress reads and writes the address and the consents of
+    // its author's family: moving the author would swap them under their feet.
+    const openDossiers = await client.application.count({
+      where: {
+        submittedByUserId: { in: [...movedGuardians.values()] },
+        status: { in: [...OPEN_DOSSIER_STATUSES] },
+      },
+    });
+    if (openDossiers > 0) return blocked("open-dossier");
+  }
+
+  // Last: what the codes know about the household must not contradict. A
+  // value only one of them has is carried over; two different values would
+  // mean dropping one, which is a person's decision.
+  sources.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const rows: HouseholdRow[] = [target, ...sources];
+  const householdFill: HouseholdFill = {};
+  let addressDiffers = false;
+  for (const k of ADDRESS_COLUMNS) {
+    const values = rows.map((r) => r[k]).filter(isFilled);
+    if (new Set(values.map(normalized)).size > 1) addressDiffers = true;
+    const known = values[0];
+    if (!isFilled(target[k]) && known !== undefined) householdFill[k] = known;
+  }
+  let imageRightsDiffer = false;
+  for (const k of IMAGE_RIGHTS_COLUMNS) {
+    const values = rows.map((r) => r[k]).filter((v): v is boolean => v != null);
+    if (new Set(values).size > 1) imageRightsDiffer = true;
+    const known = values[0];
+    if (target[k] == null && known !== undefined) householdFill[k] = known;
+  }
+  if (target.imageRightsAnsweredAt == null) {
+    const at = sources.find((s) => s.imageRightsAnsweredAt != null);
+    if (at?.imageRightsAnsweredAt) householdFill.imageRightsAnsweredAt = at.imageRightsAnsweredAt;
+  }
+  if (!addressDiffers && opts.answerFields?.length && movingGuardianIds.length > 0) {
+    // The address details each parent holds a copy of. A parent who joins
+    // must not bring a different one; copies that already differ inside the
+    // principal's code are not this regrouping's business.
+    const people = await client.guardian.findMany({
+      where: {
+        OR: [{ familyId: targetFamilyId }, { id: { in: movingGuardianIds } }],
+      },
+      select: { id: true, user: { select: { customAnswers: true } } },
+    });
+    const moving = new Set(movingGuardianIds);
+    for (const f of opts.answerFields) {
+      const settled = new Set<string>();
+      const all = new Set<string>();
+      for (const p of people) {
+        const v = answerOf(p.user.customAnswers, f);
+        if (!v) continue;
+        all.add(normalized(v));
+        if (!moving.has(p.id)) settled.add(normalized(v));
+      }
+      if (all.size > Math.max(1, settled.size)) {
+        addressDiffers = true;
+        break;
+      }
+    }
+  }
+  if (addressDiffers || imageRightsDiffer) {
+    return {
+      ok: false,
+      blocker: "household-data",
+      household: {
+        targetCode: target.code,
+        differs:
+          addressDiffers && imageRightsDiffer
+            ? "both"
+            : addressDiffers
+              ? "address"
+              : "imageRights",
+      },
+    };
+  }
+
   return {
     ok: true,
     targetFamilyId,
     targetCode: target.code,
-    emptiedCodes,
+    emptiedCodes: sources.map((s) => s.code),
     emptiedFamilyIds: [...sourceIds],
     movedGuardians: [...movedGuardians].map(([guardianId, userId]) => ({
       guardianId,
@@ -588,12 +801,16 @@ async function computeRegroupPlan(
       studentId: sid,
       currentChildCode,
     })),
+    householdFill,
   };
 }
 
 /** Read-only: what `regroupFamily` would do for this child's family. */
-export async function planFamilyRegroup(studentId: string): Promise<RegroupPlan> {
-  return computeRegroupPlan(unscopedDb(), studentId);
+export async function planFamilyRegroup(
+  studentId: string,
+  opts: RegroupOptions = {},
+): Promise<RegroupPlan> {
+  return computeRegroupPlan(unscopedDb(), studentId, opts);
 }
 
 export type RegroupResult =
@@ -607,107 +824,175 @@ export type RegroupResult =
       recoded: Array<{ studentId: string; from: string | null; to: string }>;
     };
 
+const sameCodes = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
+
 /**
  * Bring a child's family under the family code of its parent principal (see
  * `computeRegroupPlan` for what qualifies). One transaction: the plan is
  * recomputed inside it, on locked family rows, so it acts on what is true at
- * that moment — or does nothing.
+ * that moment — or does nothing. With `expected`, it also does nothing unless
+ * that plan is the one the admin was shown: the operation cannot be undone.
  *
  * Children that change code get a new child code built on the new family code
- * (they have no invoices and no imported code, by the plan's rules). The
- * principal's family keeps its address and image-rights answers; where it has
- * none, those of an emptied code are kept instead of being lost.
+ * (they have no invoices and no imported code, by the plan's rules). Nothing a
+ * code knew about the household is lost: the plan refuses codes that disagree,
+ * and what only an emptied code knew is carried over to the principal's.
  */
-export async function regroupFamily(studentId: string): Promise<RegroupResult> {
+export async function regroupFamily(
+  studentId: string,
+  opts: RegroupOptions & {
+    expected?: { targetCode: string; emptiedCodes: readonly string[] };
+  } = {},
+): Promise<RegroupResult> {
   const u = unscopedDb();
-  return u.$transaction(async (tx) => {
-    const first = await computeRegroupPlan(tx, studentId);
-    if (!first.ok) return first;
-    // Lock every family involved, in a fixed order, then plan again: nobody
-    // can join or leave these codes until the regrouping is committed.
-    const lockIds = [first.targetFamilyId, ...first.emptiedFamilyIds].sort();
-    for (const id of lockIds) {
-      await tx.$queryRaw`SELECT "id" FROM "Family" WHERE "id" = ${id} FOR UPDATE`;
-    }
-    const plan = await computeRegroupPlan(tx, studentId);
-    if (!plan.ok) return plan;
+  const refuse = (plan: RegroupPlan & { ok: false }): RegroupResult => ({
+    ok: false,
+    blocker: plan.blocker,
+  });
+  const changed: RegroupResult = { ok: false, blocker: "changed" };
 
-    // Keep what the emptied codes knew about the household where the
-    // principal's family knows nothing.
-    if (plan.emptiedFamilyIds.length > 0) {
-      const target = await tx.family.findUnique({ where: { id: plan.targetFamilyId } });
-      const sources = await tx.family.findMany({
-        where: { id: { in: plan.emptiedFamilyIds } },
-        orderBy: { createdAt: "asc" },
-      });
-      if (target) {
-        const fill: Record<string, string | boolean> = {};
-        for (const k of HOUSEHOLD_COLUMNS) {
-          if (target[k] != null) continue;
-          const from = sources.find((s) => s[k] != null);
-          const value = from?.[k];
-          if (value != null) fill[k] = value;
-        }
-        if (Object.keys(fill).length > 0) {
-          await tx.family.update({ where: { id: plan.targetFamilyId }, data: fill });
+  // Planned a first time outside the transaction, only to know which family
+  // rows to lock; everything written comes from the plan made under the locks.
+  const first = await computeRegroupPlan(u, studentId, opts);
+  if (!first.ok) return refuse(first);
+  const lockIds = [first.targetFamilyId, ...first.emptiedFamilyIds].sort();
+
+  return u.$transaction(
+    async (tx) => {
+      // Lock every family involved, in a fixed order, then plan again: nobody
+      // can join these codes until the regrouping is committed.
+      for (const id of lockIds) {
+        await tx.$queryRaw`SELECT "id" FROM "Family" WHERE "id" = ${id} FOR UPDATE`;
+      }
+      const plan = await computeRegroupPlan(tx, studentId, opts);
+      if (!plan.ok) return refuse(plan);
+      // The second plan must stay inside what is locked…
+      const locked = new Set(lockIds);
+      if (
+        !locked.has(plan.targetFamilyId) ||
+        plan.emptiedFamilyIds.some((id) => !locked.has(id))
+      ) {
+        return changed;
+      }
+      // …and be the one that was confirmed on screen.
+      if (
+        opts.expected &&
+        (plan.targetCode !== opts.expected.targetCode ||
+          !sameCodes(plan.emptiedCodes, opts.expected.emptiedCodes))
+      ) {
+        return changed;
+      }
+
+      if (Object.keys(plan.householdFill).length > 0) {
+        await tx.family.update({
+          where: { id: plan.targetFamilyId },
+          data: plan.householdFill,
+        });
+      }
+
+      if (plan.movedGuardians.length > 0) {
+        await tx.guardian.updateMany({
+          where: { id: { in: plan.movedGuardians.map((g) => g.guardianId) } },
+          data: { familyId: plan.targetFamilyId },
+        });
+      }
+
+      // Every parent of the regrouped family holds the same address details:
+      // whoever lacks one receives the family's (the plan refused any pair of
+      // different values, so there is one to give). The screens read them
+      // from the family's first parent, père first — same order here.
+      if (opts.answerFields?.length && plan.movedGuardians.length > 0) {
+        const people = await tx.guardian.findMany({
+          where: { familyId: plan.targetFamilyId },
+          select: {
+            id: true,
+            relation: true,
+            userId: true,
+            user: { select: { customAnswers: true } },
+          },
+        });
+        const rank = (r: string | null) => (r === "pere" ? 0 : r === "mere" ? 1 : 2);
+        people.sort(
+          (a, b) => rank(a.relation) - rank(b.relation) || a.id.localeCompare(b.id),
+        );
+        for (const p of people) {
+          const raw = p.user.customAnswers;
+          const mine: Record<string, unknown> =
+            raw && typeof raw === "object" && !Array.isArray(raw)
+              ? { ...(raw as Record<string, unknown>) }
+              : {};
+          let touched = false;
+          for (const f of opts.answerFields) {
+            if (answerOf(mine, f)) continue;
+            const theirs = people
+              .map((o) => answerOf(o.user.customAnswers, f))
+              .find((v) => v !== "");
+            if (!theirs) continue;
+            mine[f.key] = theirs;
+            if (f.id !== f.key) mine[f.id] = theirs;
+            touched = true;
+          }
+          if (touched) {
+            await tx.user.update({
+              where: { id: p.userId },
+              data: { customAnswers: mine as Prisma.InputJsonValue },
+            });
+          }
         }
       }
-    }
 
-    if (plan.movedGuardians.length > 0) {
-      await tx.guardian.updateMany({
-        where: { id: { in: plan.movedGuardians.map((g) => g.guardianId) } },
-        data: { familyId: plan.targetFamilyId },
-      });
-    }
-
-    // Children one by one: each new child code is the next free index under
-    // the target code, counting the ones just assigned.
-    const recoded: Array<{ studentId: string; from: string | null; to: string }> = [];
-    const siblings: Array<{ customAnswers: unknown }> = await tx.student.findMany({
-      where: { familyId: plan.targetFamilyId },
-      select: { customAnswers: true },
-    });
-    for (const moved of plan.movedStudents) {
-      const row = await tx.student.findUnique({
-        where: { id: moved.studentId },
+      // Children one by one: each new child code is the next free index under
+      // the target code, counting the ones just assigned.
+      const recoded: Array<{ studentId: string; from: string | null; to: string }> = [];
+      const siblings: Array<{ customAnswers: unknown }> = await tx.student.findMany({
+        where: { familyId: plan.targetFamilyId },
         select: { customAnswers: true },
       });
-      const to = buildKidCode(
-        plan.targetCode,
-        nextKidIndex(plan.targetCode, siblings),
-      );
-      const next = withKidCode(row?.customAnswers, to);
-      await tx.student.update({
-        where: { id: moved.studentId },
-        data: {
-          familyId: plan.targetFamilyId,
-          customAnswers: next as Prisma.InputJsonValue,
-        },
-      });
-      siblings.push({ customAnswers: next });
-      recoded.push({ studentId: moved.studentId, from: moved.currentChildCode, to });
-    }
-
-    if (plan.emptiedFamilyIds.length > 0) {
-      // Empty now, by the plan's rules; nothing else references a family.
-      const left = await tx.family.findMany({
-        where: { id: { in: plan.emptiedFamilyIds } },
-        select: { id: true, _count: { select: { guardians: true, students: true } } },
-      });
-      const stillUsed = left.filter((f) => f._count.guardians > 0 || f._count.students > 0);
-      if (stillUsed.length > 0) {
-        throw new Error("regroup: a code to remove is not empty — rolled back");
+      for (const moved of plan.movedStudents) {
+        const row = await tx.student.findUnique({
+          where: { id: moved.studentId },
+          select: { customAnswers: true },
+        });
+        const to = buildKidCode(
+          plan.targetCode,
+          nextKidIndex(plan.targetCode, siblings),
+        );
+        const next = withKidCode(row?.customAnswers, to);
+        await tx.student.update({
+          where: { id: moved.studentId },
+          data: {
+            familyId: plan.targetFamilyId,
+            customAnswers: next as Prisma.InputJsonValue,
+          },
+        });
+        siblings.push({ customAnswers: next });
+        recoded.push({ studentId: moved.studentId, from: moved.currentChildCode, to });
       }
-      await tx.family.deleteMany({ where: { id: { in: plan.emptiedFamilyIds } } });
-    }
 
-    return {
-      ok: true as const,
-      targetCode: plan.targetCode,
-      emptiedCodes: plan.emptiedCodes,
-      movedGuardianUserIds: plan.movedGuardians.map((g) => g.userId),
-      recoded,
-    };
-  });
+      if (plan.emptiedFamilyIds.length > 0) {
+        // Empty now, by the plan's rules; nothing else references a family.
+        const left = await tx.family.findMany({
+          where: { id: { in: plan.emptiedFamilyIds } },
+          select: { id: true, _count: { select: { guardians: true, students: true } } },
+        });
+        const stillUsed = left.filter((f) => f._count.guardians > 0 || f._count.students > 0);
+        if (stillUsed.length > 0) {
+          throw new Error("regroup: a code to remove is not empty — rolled back");
+        }
+        await tx.family.deleteMany({ where: { id: { in: plan.emptiedFamilyIds } } });
+      }
+
+      return {
+        ok: true as const,
+        targetCode: plan.targetCode,
+        emptiedCodes: plan.emptiedCodes,
+        movedGuardianUserIds: plan.movedGuardians.map((g) => g.userId),
+        recoded,
+      };
+    },
+    // Some thirty statements one after the other: Prisma's default of 5 s is
+    // too tight on a cold connection, and a timeout looks like a refusal.
+    { timeout: 20_000, maxWait: 5_000 },
+  );
 }

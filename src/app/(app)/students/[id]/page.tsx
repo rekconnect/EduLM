@@ -34,6 +34,7 @@ import {
 } from "@/components/fiche/medical-section";
 import {
   applyInheritedValues,
+  householdAnswerFields,
   type EntityFieldsConfig,
   type FieldDef,
 } from "@/lib/entity-fields";
@@ -121,6 +122,7 @@ export default async function StudentDetailPage({
                   select: {
                     id: true,
                     userId: true,
+                    familyId: true,
                     relation: true,
                     nationality1: true,
                     nationality2: true,
@@ -605,14 +607,42 @@ export default async function StudentDetailPage({
     // the parent principal. When they do not, and bringing them together
     // would lose nothing, the school admin is offered to regroup them. The
     // student was loaded through the tenant-scoped client above.
-    const regroupPlan =
-      user.role === "SCHOOL_ADMIN" ? await planFamilyRegroup(id) : null;
+    // Planned only when something IS apart (the plan costs a few queries and
+    // concerns very few families): the principal has a code, and the child or
+    // one of its parents is not under it.
+    const principalFamilyId =
+      student.guardianLinks.find((l) => l.isPrimary)?.guardian.familyId ?? null;
+    const apart =
+      principalFamilyId !== null &&
+      (student.familyId !== principalFamilyId ||
+        student.guardianLinks.some((l) => l.guardian.familyId !== principalFamilyId));
+    let regroupPlan: Awaited<ReturnType<typeof planFamilyRegroup>> | null = null;
+    if (user.role === "SCHOOL_ADMIN" && apart) {
+      try {
+        regroupPlan = await planFamilyRegroup(id, {
+          answerFields: householdAnswerFields(parentFieldsConfig).map((f) => ({
+            id: f.id,
+            key: f.key,
+          })),
+        });
+      } catch (err) {
+        // The notice is a convenience: never take the fiche down with it.
+        console.error("[students/[id]] regroup plan failed", err);
+      }
+    }
     const regroup =
       regroupPlan && regroupPlan.ok
         ? {
             targetCode: regroupPlan.targetCode,
             emptiedCodes: regroupPlan.emptiedCodes,
+            recodedCount: regroupPlan.movedStudents.length,
           }
+        : null;
+    // Everything else allows it, but the codes disagree about the household:
+    // say so, or the family just looks stuck on two codes.
+    const regroupBlocked =
+      regroupPlan && !regroupPlan.ok && regroupPlan.blocker === "household-data"
+        ? (regroupPlan.household ?? null)
         : null;
 
     tabs.push({
@@ -634,6 +664,7 @@ export default async function StudentDetailPage({
           availableParents={availableParents}
           canEdit={user.role === "SCHOOL_ADMIN"}
           regroup={regroup}
+          regroupBlocked={regroupBlocked}
         />,
       ),
     });

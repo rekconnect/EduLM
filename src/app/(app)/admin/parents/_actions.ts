@@ -670,17 +670,35 @@ export async function linkGuardianToStudent(
  * parent principal (the parent who carries it). For the case where each parent
  * was created on its own, and so got a code of its own, before being linked to
  * the child. `regroupFamily` only acts when the codes to be emptied hold
- * nothing but this family; otherwise it changes nothing and says why.
+ * nothing but this family and say nothing different about the household;
+ * otherwise it changes nothing and says why.
+ *
+ * `expected` is what the admin was shown and confirmed: the regrouping cannot
+ * be undone, so anything else is refused (`changed`).
  *
  * School admins only: it changes the code a child is recorded under.
  */
 export async function regroupStudentFamily(
   studentId: string,
-): Promise<{ ok: boolean; targetCode?: string; emptiedCodes?: string[]; error?: string }> {
+  expected: { targetCode: string; emptiedCodes: string[] },
+): Promise<{
+  ok: boolean;
+  targetCode?: string;
+  emptiedCodes?: string[];
+  /** Child codes that changed, old → new. */
+  recoded?: Array<{ from: string | null; to: string }>;
+  error?: string;
+}> {
   const { user } = await requireModuleAccess("eleves", "write");
   const tenantId = user.tenantId;
   if (!tenantId) return { ok: false, error: "no-tenant" };
   if (user.role !== "SCHOOL_ADMIN") return { ok: false, error: "forbidden" };
+  const wanted = {
+    targetCode: String(expected?.targetCode ?? ""),
+    emptiedCodes: Array.isArray(expected?.emptiedCodes)
+      ? expected.emptiedCodes.map(String)
+      : [],
+  };
   const result = await runWithTenant({ tenantId, slug: null }, async () => {
     // Tenant fence: the family helpers work by id, outside the scoped client.
     const child = await db.student.findUnique({
@@ -688,18 +706,27 @@ export async function regroupStudentFamily(
       select: { id: true },
     });
     if (!child) return { ok: false, error: "not-found" };
-    const done = await regroupFamily(studentId);
+    const answerFields = householdAnswerFields(
+      await loadEntityFieldsConfig("parent"),
+    ).map((f) => ({ id: f.id, key: f.key }));
+    const done = await regroupFamily(studentId, { answerFields, expected: wanted });
     if (!done.ok) return { ok: false, error: done.blocker };
-    // Parents who joined the code receive its household answers where they
-    // have none (same as a parent who joins through a link).
-    for (const userId of done.movedGuardianUserIds) {
-      try {
-        await inheritHouseholdAnswers(userId, done.targetCode);
-      } catch (err) {
-        console.error("[regroupStudentFamily] household answers not copied", err);
-      }
-    }
-    return { ok: true, targetCode: done.targetCode, emptiedCodes: done.emptiedCodes };
+    const recoded = done.recoded.map((r) => ({ from: r.from, to: r.to }));
+    // The only trace of the codes that disappear: nothing else stores them.
+    console.info("[regroupStudentFamily]", {
+      tenantId,
+      actorId: user.id,
+      studentId,
+      targetCode: done.targetCode,
+      emptiedCodes: done.emptiedCodes,
+      recoded,
+    });
+    return {
+      ok: true,
+      targetCode: done.targetCode,
+      emptiedCodes: done.emptiedCodes,
+      recoded,
+    };
   });
   if (result.ok) {
     revalidatePath(`/students/${studentId}`);

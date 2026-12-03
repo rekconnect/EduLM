@@ -408,3 +408,306 @@ export async function linkStudentToGuardianFamily(
   await assignKidCode(studentId);
   return family;
 }
+
+/* ───────────────── Regrouping a family under one code ───────────────── */
+
+/** Why a family cannot be regrouped automatically. */
+export type RegroupBlocker =
+  /** The child has no parent principal, or that parent has no family code. */
+  | "no-principal"
+  /** The child and all its parents already sit under the principal's code. */
+  | "nothing-to-do"
+  /**
+   * A code that would be emptied also holds someone who is not part of this
+   * child's family: a parent who is not this child's, or a child who is not
+   * the principal's. (A parent with children from two unions, for instance.)
+   */
+  | "other-people"
+  /** A child that would change code already has invoices under its code. */
+  | "invoices"
+  /** A child that would change code carries a code imported from Dars. */
+  | "dars-child"
+  /** A parent that would change code has a dossier in progress. */
+  | "open-dossier";
+
+export type RegroupPlan =
+  | { ok: false; blocker: RegroupBlocker }
+  | {
+      ok: true;
+      targetFamilyId: string;
+      /** The family code everyone ends up under: the parent principal's. */
+      targetCode: string;
+      /** Codes left empty by the regrouping, which are removed. */
+      emptiedCodes: string[];
+      emptiedFamilyIds: string[];
+      /** Parents who change code (user ids, for the caller's follow-up). */
+      movedGuardians: Array<{ guardianId: string; userId: string }>;
+      /** Children who change code, with the code they carry today. */
+      movedStudents: Array<{ studentId: string; currentChildCode: string | null }>;
+    };
+
+type FamilyClient = Prisma.TransactionClient;
+
+/**
+ * What regrouping `studentId`'s family would do, without doing it.
+ *
+ * The school's rule: a child is recorded under the family code of its parent
+ * principal (the parent who carries the code). When the child or one of its
+ * parents ended up under another code — each parent created on its own gets
+ * one — this brings the child, its parents and the other children of those
+ * codes under the principal's code, and removes the codes left empty.
+ *
+ * It only ever proposes a regrouping that loses nothing and surprises nobody:
+ * every code to be emptied must hold nothing but this family (see
+ * `RegroupBlocker`).
+ */
+async function computeRegroupPlan(
+  client: FamilyClient,
+  studentId: string,
+): Promise<RegroupPlan> {
+  const student = await client.student.findUnique({
+    where: { id: studentId },
+    select: {
+      id: true,
+      tenantId: true,
+      familyId: true,
+      customAnswers: true,
+      guardianLinks: {
+        select: {
+          isPrimary: true,
+          guardian: {
+            select: { id: true, userId: true, tenantId: true, familyId: true },
+          },
+        },
+      },
+    },
+  });
+  if (!student) return { ok: false, blocker: "no-principal" };
+  const links = student.guardianLinks.filter(
+    (l) => l.guardian.tenantId === student.tenantId,
+  );
+  const principal = links.find((l) => l.isPrimary)?.guardian;
+  if (!principal?.familyId) return { ok: false, blocker: "no-principal" };
+  const targetFamilyId = principal.familyId;
+  const target = await client.family.findUnique({
+    where: { id: targetFamilyId },
+    select: { code: true, tenantId: true },
+  });
+  if (!target || target.tenantId !== student.tenantId) {
+    return { ok: false, blocker: "no-principal" };
+  }
+
+  const linkedGuardianIds = new Set(links.map((l) => l.guardian.id));
+  const sourceIds = new Set<string>();
+  if (student.familyId && student.familyId !== targetFamilyId) {
+    sourceIds.add(student.familyId);
+  }
+  for (const l of links) {
+    if (l.guardian.familyId && l.guardian.familyId !== targetFamilyId) {
+      sourceIds.add(l.guardian.familyId);
+    }
+  }
+
+  const movedGuardians = new Map<string, string>(); // guardianId → userId
+  const movedStudents = new Map<string, string | null>(); // studentId → child code
+  // A linked parent with no code at all simply joins; same for the child.
+  for (const l of links) {
+    if (!l.guardian.familyId) movedGuardians.set(l.guardian.id, l.guardian.userId);
+  }
+  if (!student.familyId) movedStudents.set(student.id, readKidCode(student.customAnswers));
+
+  const emptiedCodes: string[] = [];
+  for (const familyId of sourceIds) {
+    const source = await client.family.findUnique({
+      where: { id: familyId },
+      select: {
+        code: true,
+        tenantId: true,
+        guardians: { select: { id: true, userId: true } },
+        students: {
+          select: {
+            id: true,
+            darsStudentId: true,
+            customAnswers: true,
+            guardianLinks: { select: { guardianId: true } },
+            _count: { select: { invoices: true } },
+          },
+        },
+      },
+    });
+    if (!source || source.tenantId !== student.tenantId) {
+      return { ok: false, blocker: "other-people" };
+    }
+    // Only this child's own parents…
+    if (source.guardians.some((g) => !linkedGuardianIds.has(g.id))) {
+      return { ok: false, blocker: "other-people" };
+    }
+    // …and only children of the parent principal.
+    if (
+      source.students.some(
+        (s) => !s.guardianLinks.some((gl) => gl.guardianId === principal.id),
+      )
+    ) {
+      return { ok: false, blocker: "other-people" };
+    }
+    if (source.students.some((s) => s._count.invoices > 0)) {
+      return { ok: false, blocker: "invoices" };
+    }
+    if (source.students.some((s) => s.darsStudentId != null)) {
+      return { ok: false, blocker: "dars-child" };
+    }
+    const openDossiers = await client.application.count({
+      where: {
+        submittedByUserId: { in: source.guardians.map((g) => g.userId) },
+        status: { in: [...OPEN_DOSSIER_STATUSES] },
+      },
+    });
+    if (openDossiers > 0) return { ok: false, blocker: "open-dossier" };
+
+    emptiedCodes.push(source.code);
+    for (const g of source.guardians) movedGuardians.set(g.id, g.userId);
+    for (const s of source.students) {
+      movedStudents.set(s.id, readKidCode(s.customAnswers));
+    }
+  }
+
+  if (movedGuardians.size === 0 && movedStudents.size === 0) {
+    return { ok: false, blocker: "nothing-to-do" };
+  }
+  return {
+    ok: true,
+    targetFamilyId,
+    targetCode: target.code,
+    emptiedCodes,
+    emptiedFamilyIds: [...sourceIds],
+    movedGuardians: [...movedGuardians].map(([guardianId, userId]) => ({
+      guardianId,
+      userId,
+    })),
+    movedStudents: [...movedStudents].map(([sid, currentChildCode]) => ({
+      studentId: sid,
+      currentChildCode,
+    })),
+  };
+}
+
+/** Read-only: what `regroupFamily` would do for this child's family. */
+export async function planFamilyRegroup(studentId: string): Promise<RegroupPlan> {
+  return computeRegroupPlan(unscopedDb(), studentId);
+}
+
+export type RegroupResult =
+  | { ok: false; blocker: RegroupBlocker }
+  | {
+      ok: true;
+      targetCode: string;
+      emptiedCodes: string[];
+      movedGuardianUserIds: string[];
+      /** New child code of every child that changed code. */
+      recoded: Array<{ studentId: string; from: string | null; to: string }>;
+    };
+
+/**
+ * Bring a child's family under the family code of its parent principal (see
+ * `computeRegroupPlan` for what qualifies). One transaction: the plan is
+ * recomputed inside it, on locked family rows, so it acts on what is true at
+ * that moment — or does nothing.
+ *
+ * Children that change code get a new child code built on the new family code
+ * (they have no invoices and no imported code, by the plan's rules). The
+ * principal's family keeps its address and image-rights answers; where it has
+ * none, those of an emptied code are kept instead of being lost.
+ */
+export async function regroupFamily(studentId: string): Promise<RegroupResult> {
+  const u = unscopedDb();
+  return u.$transaction(async (tx) => {
+    const first = await computeRegroupPlan(tx, studentId);
+    if (!first.ok) return first;
+    // Lock every family involved, in a fixed order, then plan again: nobody
+    // can join or leave these codes until the regrouping is committed.
+    const lockIds = [first.targetFamilyId, ...first.emptiedFamilyIds].sort();
+    for (const id of lockIds) {
+      await tx.$queryRaw`SELECT "id" FROM "Family" WHERE "id" = ${id} FOR UPDATE`;
+    }
+    const plan = await computeRegroupPlan(tx, studentId);
+    if (!plan.ok) return plan;
+
+    // Keep what the emptied codes knew about the household where the
+    // principal's family knows nothing.
+    if (plan.emptiedFamilyIds.length > 0) {
+      const target = await tx.family.findUnique({ where: { id: plan.targetFamilyId } });
+      const sources = await tx.family.findMany({
+        where: { id: { in: plan.emptiedFamilyIds } },
+        orderBy: { createdAt: "asc" },
+      });
+      if (target) {
+        const fill: Record<string, string | boolean> = {};
+        for (const k of HOUSEHOLD_COLUMNS) {
+          if (target[k] != null) continue;
+          const from = sources.find((s) => s[k] != null);
+          const value = from?.[k];
+          if (value != null) fill[k] = value;
+        }
+        if (Object.keys(fill).length > 0) {
+          await tx.family.update({ where: { id: plan.targetFamilyId }, data: fill });
+        }
+      }
+    }
+
+    if (plan.movedGuardians.length > 0) {
+      await tx.guardian.updateMany({
+        where: { id: { in: plan.movedGuardians.map((g) => g.guardianId) } },
+        data: { familyId: plan.targetFamilyId },
+      });
+    }
+
+    // Children one by one: each new child code is the next free index under
+    // the target code, counting the ones just assigned.
+    const recoded: Array<{ studentId: string; from: string | null; to: string }> = [];
+    const siblings: Array<{ customAnswers: unknown }> = await tx.student.findMany({
+      where: { familyId: plan.targetFamilyId },
+      select: { customAnswers: true },
+    });
+    for (const moved of plan.movedStudents) {
+      const row = await tx.student.findUnique({
+        where: { id: moved.studentId },
+        select: { customAnswers: true },
+      });
+      const to = buildKidCode(
+        plan.targetCode,
+        nextKidIndex(plan.targetCode, siblings),
+      );
+      const next = withKidCode(row?.customAnswers, to);
+      await tx.student.update({
+        where: { id: moved.studentId },
+        data: {
+          familyId: plan.targetFamilyId,
+          customAnswers: next as Prisma.InputJsonValue,
+        },
+      });
+      siblings.push({ customAnswers: next });
+      recoded.push({ studentId: moved.studentId, from: moved.currentChildCode, to });
+    }
+
+    if (plan.emptiedFamilyIds.length > 0) {
+      // Empty now, by the plan's rules; nothing else references a family.
+      const left = await tx.family.findMany({
+        where: { id: { in: plan.emptiedFamilyIds } },
+        select: { id: true, _count: { select: { guardians: true, students: true } } },
+      });
+      const stillUsed = left.filter((f) => f._count.guardians > 0 || f._count.students > 0);
+      if (stillUsed.length > 0) {
+        throw new Error("regroup: a code to remove is not empty — rolled back");
+      }
+      await tx.family.deleteMany({ where: { id: { in: plan.emptiedFamilyIds } } });
+    }
+
+    return {
+      ok: true as const,
+      targetCode: plan.targetCode,
+      emptiedCodes: plan.emptiedCodes,
+      movedGuardianUserIds: plan.movedGuardians.map((g) => g.userId),
+      recoded,
+    };
+  });
+}

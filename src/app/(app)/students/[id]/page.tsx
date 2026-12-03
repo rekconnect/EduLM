@@ -49,6 +49,7 @@ import {
 } from "../_actions";
 import { StudentIdentitySection, type StudentIdentity } from "./_identity-card";
 import { GuardianManager, type ParentOption } from "./_guardian-link";
+import { planFamilyRegroup } from "@/lib/family";
 import { loadEntityFieldsConfig } from "../../settings/_actions";
 import { ArabicFicheView, type ArabicSection } from "./_arabic-view";
 
@@ -600,6 +601,20 @@ export default async function StudentDetailPage({
       })).filter((d) => d.value !== "");
     };
 
+    // The child and its parents should sit under ONE family code, that of
+    // the parent principal. When they do not, and bringing them together
+    // would lose nothing, the school admin is offered to regroup them. The
+    // student was loaded through the tenant-scoped client above.
+    const regroupPlan =
+      user.role === "SCHOOL_ADMIN" ? await planFamilyRegroup(id) : null;
+    const regroup =
+      regroupPlan && regroupPlan.ok
+        ? {
+            targetCode: regroupPlan.targetCode,
+            emptiedCodes: regroupPlan.emptiedCodes,
+          }
+        : null;
+
     tabs.push({
       id: "parents",
       label: "Parents",
@@ -618,6 +633,7 @@ export default async function StudentDetailPage({
           }))}
           availableParents={availableParents}
           canEdit={user.role === "SCHOOL_ADMIN"}
+          regroup={regroup}
         />,
       ),
     });

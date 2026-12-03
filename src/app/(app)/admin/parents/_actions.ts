@@ -21,6 +21,7 @@ import {
   ensureFamilyForGuardian,
   giveGuardianOwnFamily,
   placeGuardianWithStudent,
+  regroupFamily,
   type FamilyPlacement,
 } from "@/lib/family";
 import { householdAnswerFields, storedAnswer } from "@/lib/entity-fields";
@@ -661,6 +662,50 @@ export async function linkGuardianToStudent(
   revalidatePath(`/students/${studentId}`);
   // Family membership may have changed: every page of the section shows it.
   revalidatePath("/admin/parents", "layout");
+  return result;
+}
+
+/**
+ * Bring a child's family under ONE family code — the code of the child's
+ * parent principal (the parent who carries it). For the case where each parent
+ * was created on its own, and so got a code of its own, before being linked to
+ * the child. `regroupFamily` only acts when the codes to be emptied hold
+ * nothing but this family; otherwise it changes nothing and says why.
+ *
+ * School admins only: it changes the code a child is recorded under.
+ */
+export async function regroupStudentFamily(
+  studentId: string,
+): Promise<{ ok: boolean; targetCode?: string; emptiedCodes?: string[]; error?: string }> {
+  const { user } = await requireModuleAccess("eleves", "write");
+  const tenantId = user.tenantId;
+  if (!tenantId) return { ok: false, error: "no-tenant" };
+  if (user.role !== "SCHOOL_ADMIN") return { ok: false, error: "forbidden" };
+  const result = await runWithTenant({ tenantId, slug: null }, async () => {
+    // Tenant fence: the family helpers work by id, outside the scoped client.
+    const child = await db.student.findUnique({
+      where: { id: studentId },
+      select: { id: true },
+    });
+    if (!child) return { ok: false, error: "not-found" };
+    const done = await regroupFamily(studentId);
+    if (!done.ok) return { ok: false, error: done.blocker };
+    // Parents who joined the code receive its household answers where they
+    // have none (same as a parent who joins through a link).
+    for (const userId of done.movedGuardianUserIds) {
+      try {
+        await inheritHouseholdAnswers(userId, done.targetCode);
+      } catch (err) {
+        console.error("[regroupStudentFamily] household answers not copied", err);
+      }
+    }
+    return { ok: true, targetCode: done.targetCode, emptiedCodes: done.emptiedCodes };
+  });
+  if (result.ok) {
+    revalidatePath(`/students/${studentId}`);
+    revalidatePath("/students");
+    revalidatePath("/admin/parents", "layout");
+  }
   return result;
 }
 

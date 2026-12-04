@@ -645,7 +645,14 @@ async function computeRegroupPlan(
   }
 
   const sources: Array<
-    HouseholdRow & { code: string; createdAt: Date; guardianIds: string[] }
+    HouseholdRow & {
+      familyId: string;
+      code: string;
+      createdAt: Date;
+      guardianIds: string[];
+      /** One entry per child of this code: the ids of that child's parents. */
+      childParents: string[][];
+    }
   > = [];
   for (const familyId of [...sourceIds].sort()) {
     const source = await client.family.findUnique({
@@ -707,7 +714,14 @@ async function computeRegroupPlan(
       return blocked("dars-child");
     }
 
-    sources.push({ ...source, guardianIds: source.guardians.map((g) => g.id) });
+    sources.push({
+      ...source,
+      familyId,
+      guardianIds: source.guardians.map((g) => g.id),
+      childParents: source.students.map((s) =>
+        s.guardianLinks.map((gl) => gl.guardianId),
+      ),
+    });
     for (const g of source.guardians) movedGuardians.set(g.id, g.userId);
     // Elder first: the children keep their order under the new code.
     const kids = [...source.students].sort(
@@ -762,11 +776,16 @@ async function computeRegroupPlan(
   sources.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   const rows: HouseholdRow[] = [target, ...sources];
   const householdFill: HouseholdFill = {};
-  // Which pieces of an address each side knows: "settled" is the principal's
-  // code with the parents already under it, "joining" the emptied codes with
-  // the parents who move.
-  const settledPieces = new Set<string>();
-  const joiningPieces = new Set<string>();
+  // Which pieces of an address each household knows. A household is what
+  // lives under one roof today: the principal's code with the parents already
+  // under it, each emptied code with its own parents, each parent without code.
+  const SETTLED = "settled";
+  const pieces = new Map<string, Set<string>>();
+  const addPiece = (household: string, piece: string) => {
+    const known = pieces.get(household);
+    if (known) known.add(piece);
+    else pieces.set(household, new Set([piece]));
+  };
   let addressDiffers = false;
   for (const k of ADDRESS_COLUMNS) {
     const values = rows.map((r) => r[k]).filter(isFilled);
@@ -774,41 +793,53 @@ async function computeRegroupPlan(
     const known = values[0];
     if (!isFilled(target[k]) && known !== undefined) householdFill[k] = known;
     if (ADDRESS_PIECES.has(k)) {
-      if (isFilled(target[k])) settledPieces.add(k);
-      if (sources.some((src) => isFilled(src[k]))) joiningPieces.add(k);
+      if (isFilled(target[k])) addPiece(SETTLED, k);
+      for (const src of sources) {
+        if (isFilled(src[k])) addPiece(`code:${src.familyId}`, k);
+      }
     }
   }
   let imageRightsDiffer = false;
-  /** Parents of the emptied codes whose image-rights answers would be carried. */
-  const consentGivers = new Set<string>();
-  let carriesImageRights = false;
+  /** Image-rights answers the principal's code would receive from an emptied one. */
+  const carriedConsents: ImageRightsColumn[] = [];
   for (const k of IMAGE_RIGHTS_COLUMNS) {
     const values = rows.map((r) => r[k]).filter((v): v is boolean => v != null);
     if (new Set(values).size > 1) imageRightsDiffer = true;
     const known = values[0];
     if (target[k] == null && known !== undefined) {
       householdFill[k] = known;
-      carriesImageRights = true;
-      for (const src of sources) {
-        if (src[k] != null) for (const id of src.guardianIds) consentGivers.add(id);
-      }
+      carriedConsents.push(k);
     }
   }
   if (target.imageRightsAnsweredAt == null) {
     const at = sources.find((src) => src.imageRightsAnsweredAt != null);
     if (at?.imageRightsAnsweredAt) householdFill.imageRightsAnsweredAt = at.imageRightsAnsweredAt;
   }
-  if (!imageRightsDiffer && carriesImageRights) {
-    // Consent is given by a child's own parents. Answers of an emptied code
-    // must not become those of a child already under the principal's code
-    // whose parents are other people and never answered.
-    const strangers = await client.student.count({
-      where: {
-        familyId: targetFamilyId,
-        NOT: { guardianLinks: { some: { guardianId: { in: [...consentGivers] } } } },
-      },
+  if (!imageRightsDiffer && carriedConsents.length > 0) {
+    // Consent is given by a child's own parents. An answer held by one emptied
+    // code must not become that of a child whose parents never gave it: a
+    // child already under the principal's code, a child arriving from ANOTHER
+    // emptied code that never answered, or the child that has no code yet.
+    const settledChildren = await client.student.findMany({
+      where: { familyId: targetFamilyId },
+      select: { guardianLinks: { select: { guardianId: true } } },
     });
-    if (strangers > 0) imageRightsDiffer = true;
+    const unanswered: string[][] = settledChildren.map((s) =>
+      s.guardianLinks.map((gl) => gl.guardianId),
+    );
+    if (!student.familyId) unanswered.push(links.map((l) => l.guardian.id));
+    for (const k of carriedConsents) {
+      const givers = new Set<string>();
+      const receivers = [...unanswered];
+      for (const src of sources) {
+        if (src[k] != null) for (const id of src.guardianIds) givers.add(id);
+        else receivers.push(...src.childParents);
+      }
+      if (receivers.some((parents) => !parents.some((id) => givers.has(id)))) {
+        imageRightsDiffer = true;
+        break;
+      }
+    }
   }
   if (!addressDiffers && opts.answerFields?.length) {
     // The address details each parent holds a copy of. A parent who joins
@@ -821,35 +852,48 @@ async function computeRegroupPlan(
       select: { id: true, user: { select: { customAnswers: true } } },
     });
     const moving = new Set(movingGuardianIds);
+    const householdOf = new Map<string, string>();
+    for (const src of sources) {
+      for (const id of src.guardianIds) householdOf.set(id, `code:${src.familyId}`);
+    }
     for (const f of opts.answerFields) {
       const settled = new Set<string>();
       const all = new Set<string>();
-      let joining = false;
       for (const p of people) {
         const v = answerOf(p.user.customAnswers, f);
         if (!v) continue;
         all.add(normalized(v));
-        if (moving.has(p.id)) joining = true;
-        else settled.add(normalized(v));
+        if (moving.has(p.id)) {
+          addPiece(householdOf.get(p.id) ?? `parent:${p.id}`, `answer:${f.id}`);
+        } else {
+          settled.add(normalized(v));
+          addPiece(SETTLED, `answer:${f.id}`);
+        }
       }
       if (all.size > Math.max(1, settled.size)) {
         addressDiffers = true;
         break;
       }
-      if (settled.size > 0) settledPieces.add(`answer:${f.id}`);
-      if (joining) joiningPieces.add(`answer:${f.id}`);
     }
   }
-  // Two partial addresses with no piece in common (a street here, a building
+  // Partial addresses with no piece in common (a street here, a building
   // there) cannot be told to be the same address: joining them would write
-  // one that nobody gave.
-  if (
-    !addressDiffers &&
-    settledPieces.size > 0 &&
-    joiningPieces.size > 0 &&
-    ![...settledPieces].some((piece) => joiningPieces.has(piece))
-  ) {
-    addressDiffers = true;
+  // one that nobody gave. Every household that knows something must be tied
+  // to the others through at least one piece they both know.
+  if (!addressDiffers && pieces.size > 1) {
+    const pending = [...pieces.values()];
+    const reached = new Set<string>(pending.shift());
+    for (let grew = true; grew && pending.length > 0; ) {
+      grew = false;
+      for (let i = pending.length - 1; i >= 0; i--) {
+        const household = pending[i]!;
+        if (![...household].some((piece) => reached.has(piece))) continue;
+        for (const piece of household) reached.add(piece);
+        pending.splice(i, 1);
+        grew = true;
+      }
+    }
+    if (pending.length > 0) addressDiffers = true;
   }
   if (addressDiffers || imageRightsDiffer) {
     return {

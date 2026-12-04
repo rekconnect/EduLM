@@ -7,6 +7,7 @@ import {
   type FieldDef,
 } from "@/lib/entity-fields";
 import { EditableGroup } from "@/components/fiche/editable-group";
+import { CLASS_FIELD_KEY } from "@/lib/class-field";
 import { StudentYearView } from "@/components/fiche/student-year-view";
 import { SectionTitle } from "@/components/fiche/section-title";
 import { saveGuardianFiche, saveStudentFiche } from "./_fiche-actions";
@@ -135,7 +136,11 @@ export function FamilyFiche({
   const pAr = fieldsIn(parentConfig, "Info Arabe");
 
   const sInfo = fieldsIn(studentConfig, "Info générale").filter((f) => !f.dossierBoundTo);
-  const sSco = fieldsIn(studentConfig, "Scolarité").filter((f) => !f.dossierBoundTo);
+  // The class is placed from the student's own page (picker over the active
+  // year's classes); a text box here would only re-create the free-text label.
+  const sSco = fieldsIn(studentConfig, "Scolarité").filter(
+    (f) => !f.dossierBoundTo && f.key !== CLASS_FIELD_KEY,
+  );
   const sSrv = fieldsIn(studentConfig, "Services");
   const sAuth = fieldsIn(studentConfig, "Autorisations");
 

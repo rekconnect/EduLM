@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 import { FicheTabs, type FicheTab } from "@/components/fiche/fiche-tabs";
 import { EditableGroup } from "@/components/fiche/editable-group";
+import { CLASS_FIELD_KEY } from "@/lib/class-field";
 import { StudentYearView } from "@/components/fiche/student-year-view";
 import {
   AuthorizedPersons,
@@ -135,7 +136,7 @@ export default async function StudentDetailPage({
             },
             enrollments: {
               include: {
-                class: { select: { name: true, level: true } },
+                class: { select: { id: true, name: true, level: true } },
                 academicYear: {
                   select: { label: true, isActive: true, startDate: true },
                 },
@@ -194,10 +195,23 @@ export default async function StudentDetailPage({
 
     // "Classe" (Scolarité section) always shows the LIVE class of the active
     // year — the imported flat snapshot goes stale when a pupil changes class.
-    const liveClass = student.enrollments.find(
+    const liveClassRow = student.enrollments.find(
       (e) => e.academicYear.isActive,
-    )?.class?.name;
+    )?.class;
+    const liveClass = liveClassRow?.name;
     if (liveClass) initialStudentAnswers.classe = liveClass;
+    // The edit input of "Classe" is a picker over the active year's classes:
+    // its value is the class id (empty while the pupil has no class yet — the
+    // imported text above is then only a display fallback).
+    const classOptions = await db.class.findMany({
+      where: { academicYear: { isActive: true } },
+      orderBy: [{ level: "asc" }, { section: "asc" }],
+      select: { id: true, name: true },
+    });
+    const scolariteInitial = {
+      ...initialStudentAnswers,
+      [CLASS_FIELD_KEY]: liveClassRow?.id ?? "",
+    };
 
     // Per-year billing services + registration snapshots → year-aware view.
     let servicesByYear: Record<string, string> = {};
@@ -498,9 +512,10 @@ export default async function StudentDetailPage({
           <EditableGroup
             title="Scolarité"
             fields={scolariteFields}
-            initialValues={initialStudentAnswers}
+            initialValues={scolariteInitial}
             displayValues={effectiveStudentAnswers}
             onSave={saveFiche}
+            classOptions={classOptions}
           />,
         ),
       });

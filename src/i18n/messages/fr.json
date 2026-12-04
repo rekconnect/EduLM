@@ -532,7 +532,10 @@
     "fieldInternalNotes": "Notes (admin uniquement)",
     "fieldInternalNotesHint": "Notes internes, non visibles par les parents.",
     "searchOutsideYear": "{count, plural, one {# autre élève correspond} other {# autres élèves correspondent}} en dehors de l'année {year} : sans inscription dans une classe cette année-là.",
-    "searchOutsideYearAction": "Afficher toutes les années"
+    "searchOutsideYearAction": "Afficher toutes les années",
+    "fieldClass": "Classe",
+    "fieldClassHint": "Classes de l'année {year}. Sans classe, l'élève n'apparaît pas dans la liste des élèves ; elle peut aussi être choisie plus tard dans l'onglet Scolarité de sa fiche.",
+    "fieldClassError": "Choisissez une classe de l'année active."
   },
   "classes": {
     "title": "Classes",

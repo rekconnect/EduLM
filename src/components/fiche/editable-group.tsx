@@ -5,6 +5,9 @@ import { Pencil, Check, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { evaluateShowIf, type FieldDef } from "@/lib/entity-fields";
+import { CLASS_FIELD_KEY } from "@/lib/class-field";
+
+type ClassOption = { id: string; name: string };
 
 const YESNO = (v: string) =>
   v === "yes" || v === "Oui" || v === "true"
@@ -17,10 +20,12 @@ function EditField({
   field,
   value,
   onChange,
+  classOptions,
 }: {
   field: FieldDef;
   value: string;
   onChange: (v: string) => void;
+  classOptions?: ClassOption[];
 }) {
   const common = {
     id: `e-${field.key}`,
@@ -29,6 +34,25 @@ function EditField({
       onChange(e.target.value),
   };
   let control: React.ReactNode;
+  if (field.key === CLASS_FIELD_KEY && classOptions) {
+    // The pupil's class in the active year: a real placement, not free text.
+    control = (
+      <Select {...common}>
+        <option value="">—</option>
+        {classOptions.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </Select>
+    );
+    return (
+      <label className="block space-y-1">
+        <span className="text-xs text-[color:var(--color-foreground-muted)]">{field.label}</span>
+        {control}
+      </label>
+    );
+  }
   switch (field.type) {
     case "select":
       control = (
@@ -90,9 +114,13 @@ export function EditableGroup({
   displayValues,
   onSave,
   rtl = false,
+  classOptions,
 }: {
   title: string;
   fields: FieldDef[];
+  /** Classes of the active year. When given, the "Classe" field (key
+   *  CLASS_FIELD_KEY) is a picker whose value is a class id. */
+  classOptions?: ClassOption[];
   /** The record's OWN values — seed the edit inputs and get saved as-is. */
   initialValues: Record<string, string>;
   /**
@@ -140,7 +168,11 @@ export function EditableGroup({
   const readRows = visible
     .map((f) => {
       // Own value wins; fall back to the inherited display value when empty.
-      const raw = values[f.key] || displayValues?.[f.key] || "";
+      const own = values[f.key];
+      const raw =
+        f.key === CLASS_FIELD_KEY && classOptions
+          ? (classOptions.find((c) => c.id === own)?.name ?? displayValues?.[f.key] ?? "")
+          : own || displayValues?.[f.key] || "";
       return [f.label, f.type === "yes_no" ? YESNO(raw) : raw] as [string, string];
     })
     .filter(([, v]) => v && v.trim().length > 0);
@@ -187,7 +219,13 @@ export function EditableGroup({
       {editing ? (
         <div dir={rtl ? "rtl" : undefined} className="grid gap-3 sm:grid-cols-2">
           {visible.map((f) => (
-            <EditField key={f.key} field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
+            <EditField
+              key={f.key}
+              field={f}
+              value={values[f.key] ?? ""}
+              onChange={(v) => set(f.key, v)}
+              classOptions={classOptions}
+            />
           ))}
         </div>
       ) : readRows.length === 0 ? (

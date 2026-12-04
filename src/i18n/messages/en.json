@@ -532,7 +532,10 @@
     "fieldInternalNotes": "Notes (admin only)",
     "fieldInternalNotesHint": "Admin-only notes, not visible to parents.",
     "searchOutsideYear": "{count, plural, one {# other student matches} other {# other students match}} outside year {year}: no class enrolment in that year.",
-    "searchOutsideYearAction": "Show all years"
+    "searchOutsideYearAction": "Show all years",
+    "fieldClass": "Class",
+    "fieldClassHint": "Classes of {year}. Without a class the student does not appear in the students list; it can also be chosen later in the Scolarité tab of the student's record.",
+    "fieldClassError": "Choose a class of the active year."
   },
   "classes": {
     "filterAll": "All levels",

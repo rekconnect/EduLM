@@ -610,12 +610,15 @@ export default async function StudentDetailPage({
     // Planned only when something IS apart (the plan costs a few queries and
     // concerns very few families): the principal has a code, and the child or
     // one of its parents is not under it.
-    const principalFamilyId =
-      student.guardianLinks.find((l) => l.isPrimary)?.guardian.familyId ?? null;
+    // (Deliberately broader than the planner, never narrower: it must not
+    // depend on which link comes first.)
+    const familyIdsInvolved = new Set<string | null>([
+      student.familyId,
+      ...student.guardianLinks.map((l) => l.guardian.familyId),
+    ]);
     const apart =
-      principalFamilyId !== null &&
-      (student.familyId !== principalFamilyId ||
-        student.guardianLinks.some((l) => l.guardian.familyId !== principalFamilyId));
+      familyIdsInvolved.size > 1 &&
+      student.guardianLinks.some((l) => l.isPrimary && l.guardian.familyId);
     let regroupPlan: Awaited<ReturnType<typeof planFamilyRegroup>> | null = null;
     if (user.role === "SCHOOL_ADMIN" && apart) {
       try {

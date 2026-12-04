@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
@@ -77,8 +78,11 @@ export function GuardianManager({
         result = await regroupStudentFamily(studentId, {
           targetCode: regroup.targetCode,
           emptiedCodes: regroup.emptiedCodes,
+          recodedCount: regroup.recodedCount,
         });
-      } catch {
+      } catch (err) {
+        // A redirect (session expired…) is Next's business, not an error.
+        unstable_rethrow(err);
         // A technical failure, not a refusal: nothing about the family changed.
         toast.error(tErrors("generic"), { duration: 10000 });
         return;
@@ -94,7 +98,12 @@ export function GuardianManager({
           ? t("regroupDoneRecoded", {
               code,
               count: recoded.length,
-              list: recoded.map((r) => (r.from ? `${r.from} → ${r.to}` : r.to)).join(", "),
+              // Each pair is isolated as left-to-right (U+2066 … U+2069): in
+              // an Arabic sentence two digit-only codes would otherwise swap
+              // places around the arrow.
+              list: recoded
+                .map((r) => (r.from ? `\u2066${r.from} → ${r.to}\u2069` : r.to))
+                .join(", "),
             })
           : t("regroupDone", { code }),
         { duration: 15000 },

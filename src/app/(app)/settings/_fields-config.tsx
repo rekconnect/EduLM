@@ -1278,7 +1278,12 @@ function FieldRow({
             <Input
               id={`key-${field.id}`}
               value={field.key}
-              onChange={(e) => onUpdate({ key: e.target.value })}
+              onChange={(e) => {
+                // Typing here keeps the panel open: it may have been opened
+                // only by a key clash, which the first keystroke resolves.
+                setShowAdvanced(true);
+                onUpdate({ key: e.target.value });
+              }}
               className="font-mono text-xs"
               maxLength={80}
               aria-invalid={keyClash ? true : undefined}

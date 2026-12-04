@@ -363,7 +363,13 @@
       "niveauSourceMissing": "Aucun champ \"Établissement\" disponible. Ajoutez-en un d'abord dans cette configuration.",
       "presetHint": "Les options proviennent d'une liste intégrée ({count} entrées). Pas besoin de saisir les options manuellement.",
       "dynamicHint": "Les options sont tirées de la liste des Établissements configurée plus haut dans cette page.",
-      "noFieldsConfigured": "Aucun champ personnalisé configuré pour le moment. Configurez-en dans les paramètres."
+      "noFieldsConfigured": "Aucun champ personnalisé configuré pour le moment. Configurez-en dans les paramètres.",
+      "disableIfField": "Griser si …",
+      "disableIfHint": "Le champ reste visible avec sa valeur mais ne peut plus être modifié quand cette règle est vraie (ex. griser « Second mariage » si la situation est « Parents réunis »). La valeur enregistrée n'est jamais effacée.",
+      "disableIfNone": "Ne jamais griser",
+      "disableIfEquals": "… vaut",
+      "disableIfAnyValue": "N'importe quelle valeur sélectionnée",
+      "disableIfAnyHint": "Le champ est grisé dès qu'une valeur (n'importe laquelle) est saisie dans le champ source."
     },
     "appearance": {
       "title": "Apparence",
@@ -1106,6 +1112,7 @@
     "fieldChildNationality": "Nationalité",
     "fieldChildNationality1": "Nationalité 1",
     "fieldChildNationality2": "Nationalité 2",
+    "fieldChildNationality3": "Nationalité 3",
     "dossierStateLabel": "État du dossier",
     "dossierState": {
       "open": "Ouvert",
@@ -1703,7 +1710,18 @@
     "regroupDone": "Famille regroupée sous le code {code}.",
     "regroupFailed": "Le regroupement n'a pas pu être fait : la situation de la famille a changé. Rechargez la page.",
     "regroupDoneRecoded": "Famille regroupée sous le code {code}. {count, plural, one {Nouveau code élève} other {Nouveaux codes élève}} : {list}.",
-    "regroupBlockedHousehold": "Cet enfant et ses parents ne sont pas tous sous le même code famille. Ils ne peuvent pas encore être regroupés sous le code {code} du parent principal : {what, select, address {l'adresse enregistrée n'est pas la même pour tous} imageRights {les réponses de droit à l'image ne sont pas les mêmes pour tous} other {l'adresse et les réponses de droit à l'image ne sont pas les mêmes pour tous}}. Faites-les concorder dans la fiche des parents, puis revenez sur cette page."
+    "regroupBlockedHousehold": "Cet enfant et ses parents ne sont pas tous sous le même code famille. Ils ne peuvent pas encore être regroupés sous le code {code} du parent principal : {what, select, address {l'adresse enregistrée n'est pas la même pour tous} imageRights {les réponses de droit à l'image ne sont pas les mêmes pour tous} other {l'adresse et les réponses de droit à l'image ne sont pas les mêmes pour tous}}. Faites-les concorder dans la fiche des parents, puis revenez sur cette page.",
+    "changeCodeHint": "Code famille actuel : {code}. Vous pouvez le changer : les codes des enfants suivent (même numéro, nouveau code famille).",
+    "changeCodeLabel": "Nouveau code famille",
+    "changeCodeAction": "Changer le code",
+    "changeCodeConfirm": "Changer le code famille {from} en {to} ?{recodedCount, plural, =0 {} one { Le code de l'enfant change aussi : {list}.} other { Les codes des # enfants changent aussi : {list}.}}{skipped, plural, =0 {} one { Un enfant dont le code ne commence pas par {from} garde le sien.} other { # enfants dont le code ne commence pas par {from} gardent le leur.}}{dars, select, yes { Cette famille vient de Dars, qui garde l'ancien code.} other {}}",
+    "changeCodeDone": "Code famille changé : {from} → {to}.",
+    "changeCodeInvalid": "Code invalide : lettres, chiffres et tirets seulement, 16 caractères au plus.",
+    "changeCodeSame": "C'est déjà le code de cette famille.",
+    "changeCodeTaken": "Le code {to} est déjà utilisé par une autre famille.",
+    "changeCodeChildTaken": "Le code élève {detail} existe déjà chez un enfant d'une autre famille : choisissez un autre code famille.",
+    "changeCodeChanged": "La famille a changé entre-temps : rechargez la page et recommencez.",
+    "changeCodeError": "Le code famille n'a pas pu être changé."
   },
   "common": {
     "selectDate": "Sélectionner une date",

@@ -432,8 +432,9 @@ async function main() {
     if (codes.isLebanese(s.Id_Nation1, s.Id_Nation2)) extras.isLebanese = true;
     const nat2 = codes.label(s.Id_Nation2);
     const nat3 = codes.label(s.Id_Nation3);
-    if (nat2) extras.nationality2 = nat2;
-    if (nat3) extras.nationality3 = nat3;
+    // Same keys as the configured fields (fiche, forms, reports).
+    if (nat2) extras.nationalite2 = nat2;
+    if (nat3) extras.nationalite3 = nat3;
     if (clean(s.IdNumber)) extras.idNumber = clean(s.IdNumber);
     if (clean(s.RegisterNum)) extras.registerNum = clean(s.RegisterNum);
     if (s.IsExclArabic) extras.exemptArabic = true;

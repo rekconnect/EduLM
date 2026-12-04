@@ -22,18 +22,45 @@ import {
  * call after a student is placed in a family. Returns the resulting code.
  */
 export async function assignKidCode(studentId: string): Promise<string | null> {
-  const u = unscopedDb();
-  const student = await u.student.findUnique({
+  const first = await unscopedDb().student.findUnique({
     where: { id: studentId },
-    select: {
-      customAnswers: true,
-      familyId: true,
-      family: { select: { code: true } },
-    },
+    select: { customAnswers: true, familyId: true },
   });
-  if (!student) return null;
-  const existing = readKidCode(student.customAnswers);
-  if (existing) return existing; // never overwrite (imported or prior)
+  if (!first) return null;
+  const already = readKidCode(first.customAnswers);
+  if (already) return already; // never overwrite (imported or prior)
+  if (!first.familyId) return null;
+  const familyId = first.familyId;
+  // The family row is share-locked while the code is built, so a family-code
+  // rename running at the same time is waited for and its new code is used
+  // (never a child coded under the old family code).
+  return unscopedDb().$transaction(async (u) => {
+    await u.$queryRaw`SELECT "id" FROM "Family" WHERE "id" = ${familyId} FOR SHARE`;
+    const student = await u.student.findUnique({
+      where: { id: studentId },
+      select: {
+        customAnswers: true,
+        familyId: true,
+        family: { select: { code: true } },
+      },
+    });
+    if (!student) return null;
+    const existing = readKidCode(student.customAnswers);
+    if (existing) return existing;
+    if (student.familyId !== familyId || !student.family) return null;
+    return assignKidCodeLocked(u, studentId, student);
+  });
+}
+
+async function assignKidCodeLocked(
+  u: Prisma.TransactionClient,
+  studentId: string,
+  student: {
+    customAnswers: Prisma.JsonValue;
+    familyId: string | null;
+    family: { code: string } | null;
+  },
+): Promise<string | null> {
   if (!student.familyId || !student.family) return null;
   const siblings = await u.student.findMany({
     where: { familyId: student.familyId, NOT: { id: studentId } },
@@ -1143,6 +1170,208 @@ export async function regroupFamily(
     },
     // Some thirty statements one after the other: Prisma's default of 5 s is
     // too tight on a cold connection, and a timeout looks like a refusal.
+    { timeout: 20_000, maxWait: 5_000 },
+  );
+}
+
+// ───────────────────────── Changing a family code ─────────────────────────
+
+/** Allowed shape of a family code typed by an admin (stored upper-case). */
+const FAMILY_CODE_PATTERN = /^[A-Z0-9][A-Z0-9-]{0,15}$/;
+
+/** Trim + upper-case: the way a typed family code is stored and compared. */
+export function normalizeFamilyCode(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+export type RenameFamilyCodeRefusal =
+  | "invalid"
+  | "same"
+  | "not-found"
+  | "taken"
+  | "child-code-taken"
+  | "changed";
+
+export type RenameFamilyCodePlan =
+  | {
+      ok: true;
+      familyId: string;
+      from: string;
+      to: string;
+      /** Children whose code is rewritten: same suffix, new family code. */
+      recoded: Array<{ studentId: string; from: string; to: string }>;
+      /** Children of the family whose code does not start with the family
+       *  code (or have none): left as they are. */
+      skipped: number;
+      /** The family comes from the Dars import, which still knows the old code. */
+      fromDars: boolean;
+      /** The tenant's automatic counter must move past the new code. */
+      bumpSequenceTo: number | null;
+    }
+  | { ok: false; error: RenameFamilyCodeRefusal; detail?: string };
+
+async function computeRenamePlan(
+  client: FamilyClient,
+  tenantId: string,
+  familyId: string,
+  rawCode: string,
+): Promise<RenameFamilyCodePlan> {
+  const to = normalizeFamilyCode(rawCode);
+  if (!FAMILY_CODE_PATTERN.test(to)) return { ok: false, error: "invalid" };
+  const family = await client.family.findFirst({
+    where: { id: familyId, tenantId },
+    select: {
+      code: true,
+      darsRootParentId: true,
+      students: { select: { id: true, customAnswers: true } },
+    },
+  });
+  if (!family) return { ok: false, error: "not-found" };
+  const from = family.code;
+  // Same letters: nothing to do (and "s1234" → "S1234" is a real change).
+  if (from === to) return { ok: false, error: "same" };
+
+  const clash = await client.family.findFirst({
+    where: {
+      tenantId,
+      NOT: { id: familyId },
+      code: { equals: to, mode: "insensitive" },
+    },
+    select: { id: true },
+  });
+  if (clash) return { ok: false, error: "taken" };
+
+  // Children: keep each one's suffix under the new code (6001 → 7001), so
+  // the order and any gaps survive. A code that does not start with the
+  // family code is not this rule's to rewrite.
+  const recoded: Array<{ studentId: string; from: string; to: string }> = [];
+  let skipped = 0;
+  const lowerFrom = from.toLowerCase();
+  for (const s of [...family.students].sort((a, b) => a.id.localeCompare(b.id))) {
+    const kid = readKidCode(s.customAnswers);
+    if (!kid || !kid.toLowerCase().startsWith(lowerFrom) || kid.length === from.length) {
+      skipped++;
+      continue;
+    }
+    const next = `${to}${kid.slice(from.length)}`;
+    if (next !== kid) recoded.push({ studentId: s.id, from: kid, to: next });
+  }
+  if (recoded.length > 0) {
+    // Child codes have no database constraint: make sure none of the new ones
+    // is already carried by a child of another family (prefix overlaps such
+    // as family 60's child 6011 and family 601's child 6011), or by a sibling
+    // whose code is not rewritten (left over from an older family code).
+    const wanted = new Set(recoded.map((r) => r.to.toLowerCase()));
+    const recodedIds = new Set(recoded.map((r) => r.studentId));
+    const keptSibling = family.students
+      .filter((s) => !recodedIds.has(s.id))
+      .map((s) => readKidCode(s.customAnswers))
+      .find((c) => c && wanted.has(c.toLowerCase()));
+    if (keptSibling) return { ok: false, error: "child-code-taken", detail: keptSibling };
+    const ownIds = new Set(family.students.map((s) => s.id));
+    const others = await client.student.findMany({
+      where: { tenantId, NOT: { id: { in: [...ownIds] } } },
+      select: { customAnswers: true },
+    });
+    const taken = others
+      .map((o) => readKidCode(o.customAnswers))
+      .find((c) => c && wanted.has(c.toLowerCase()));
+    if (taken) return { ok: false, error: "child-code-taken", detail: taken };
+  }
+
+  // A code in the shape the tenant generates automatically (prefix + number)
+  // at or past the counter would be handed out again to the next new family:
+  // the counter moves past it.
+  const tenant = await client.tenant.findUnique({
+    where: { id: tenantId },
+    select: { familyCodePrefix: true, familyCodeNextSequence: true },
+  });
+  let bumpSequenceTo: number | null = null;
+  if (tenant) {
+    const prefix = (tenant.familyCodePrefix ?? "F-").toUpperCase();
+    const rest = to.startsWith(prefix) ? to.slice(prefix.length) : null;
+    if (rest && /^\d{1,9}$/.test(rest)) {
+      const n = Number(rest);
+      if (n >= tenant.familyCodeNextSequence) bumpSequenceTo = n + 1;
+    }
+  }
+
+  return {
+    ok: true,
+    familyId,
+    from,
+    to,
+    recoded,
+    skipped,
+    fromDars: family.darsRootParentId != null,
+    bumpSequenceTo,
+  };
+}
+
+/** Read-only: what renaming this family's code would do. */
+export async function planFamilyCodeRename(
+  tenantId: string,
+  familyId: string,
+  rawCode: string,
+): Promise<RenameFamilyCodePlan> {
+  return computeRenamePlan(
+    unscopedDb() as unknown as FamilyClient,
+    tenantId,
+    familyId,
+    rawCode,
+  );
+}
+
+/**
+ * Give a family a new code and carry its children's codes along. Runs in one
+ * transaction with the family and the tenant counter locked; refuses with
+ * "changed" when the code is no longer the one the admin saw.
+ */
+export async function renameFamilyCode(
+  tenantId: string,
+  familyId: string,
+  rawCode: string,
+  expected: { from: string; recodedCount: number },
+): Promise<RenameFamilyCodePlan> {
+  const u = unscopedDb();
+  return u.$transaction(
+    async (tx) => {
+      // Tenant first, as createFamily's counter update does: no new family
+      // can take a code while this one is being renamed. NO KEY UPDATE is
+      // what that UPDATE takes itself; it does not block the KEY SHARE locks
+      // of foreign-key checks, so inserts elsewhere in the tenant go on.
+      await tx.$queryRaw`SELECT "id" FROM "Tenant" WHERE "id" = ${tenantId} FOR NO KEY UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "Family" WHERE "id" = ${familyId} FOR UPDATE`;
+      const plan = await computeRenamePlan(tx, tenantId, familyId, rawCode);
+      if (!plan.ok) return plan;
+      if (plan.from !== expected.from || plan.recoded.length !== expected.recodedCount) {
+        return { ok: false, error: "changed" } as const;
+      }
+      await tx.family.update({ where: { id: familyId }, data: { code: plan.to } });
+      for (const r of plan.recoded) {
+        const row = await tx.student.findFirst({
+          where: { id: r.studentId, familyId },
+          select: { customAnswers: true },
+        });
+        if (!row || readKidCode(row.customAnswers) !== r.from) {
+          throw new Error("renameFamilyCode: a child changed meanwhile — rolled back");
+        }
+        const done = await tx.student.updateMany({
+          where: { id: r.studentId, familyId },
+          data: { customAnswers: withKidCode(row.customAnswers, r.to) as Prisma.InputJsonValue },
+        });
+        if (done.count !== 1) {
+          throw new Error("renameFamilyCode: a child moved meanwhile — rolled back");
+        }
+      }
+      if (plan.bumpSequenceTo != null) {
+        await tx.tenant.update({
+          where: { id: tenantId },
+          data: { familyCodeNextSequence: plan.bumpSequenceTo },
+        });
+      }
+      return plan;
+    },
     { timeout: 20_000, maxWait: 5_000 },
   );
 }

@@ -21,7 +21,9 @@ import {
   ensureFamilyForGuardian,
   giveGuardianOwnFamily,
   placeGuardianWithStudent,
+  planFamilyCodeRename,
   regroupFamily,
+  renameFamilyCode,
   type FamilyPlacement,
 } from "@/lib/family";
 import { householdAnswerFields, storedAnswer } from "@/lib/entity-fields";
@@ -1064,4 +1066,113 @@ export async function purgePendingParents(
       skippedHasDossier: r.skippedHasDossier,
     };
   });
+}
+
+type FamilyCodeResult = {
+  ok: boolean;
+  from?: string;
+  to?: string;
+  recoded?: Array<{ from: string; to: string }>;
+  skipped?: number;
+  fromDars?: boolean;
+  error?: string;
+  detail?: string;
+};
+
+/** The family of a parent this admin may manage, or null. */
+async function familyOfParent(
+  user: { role: string },
+  tenantId: string,
+  parentUserId: string,
+): Promise<string | null> {
+  const target = await db.user.findFirst({
+    where: {
+      id: parentUserId,
+      role: "PARENT",
+      ...(await staffIdentityGuard(user, tenantId)),
+    },
+    select: { guardianProfile: { select: { familyId: true } } },
+  });
+  return target?.guardianProfile?.familyId ?? null;
+}
+
+/**
+ * Read-only: what changing this parent's family code to `newCode` would do
+ * (the children's codes old → new), or why it is refused. Shown to the admin
+ * before anything is written.
+ */
+export async function previewFamilyCodeChange(
+  parentUserId: string,
+  newCode: string,
+): Promise<FamilyCodeResult> {
+  const { user } = await requireModuleAccess("eleves", "write");
+  const tenantId = user.tenantId;
+  if (!tenantId) return { ok: false, error: "no-tenant" };
+  if (user.role !== "SCHOOL_ADMIN") return { ok: false, error: "forbidden" };
+  return runWithTenant({ tenantId, slug: null }, async () => {
+    const familyId = await familyOfParent(user, tenantId, parentUserId);
+    if (!familyId) return { ok: false, error: "not-found" };
+    const plan = await planFamilyCodeRename(tenantId, familyId, String(newCode ?? ""));
+    if (!plan.ok) return { ok: false, error: plan.error, detail: plan.detail };
+    return {
+      ok: true,
+      from: plan.from,
+      to: plan.to,
+      recoded: plan.recoded.map((r) => ({ from: r.from, to: r.to })),
+      skipped: plan.skipped,
+      fromDars: plan.fromDars,
+    };
+  });
+}
+
+/**
+ * Give this parent's family a new code; the children's codes follow (same
+ * suffix). `expected` is what the admin confirmed: refused as "changed" when
+ * the family no longer matches it.
+ */
+export async function changeFamilyCode(
+  parentUserId: string,
+  newCode: string,
+  expected: { from: string; recodedCount: number },
+): Promise<FamilyCodeResult> {
+  const { user } = await requireModuleAccess("eleves", "write");
+  const tenantId = user.tenantId;
+  if (!tenantId) return { ok: false, error: "no-tenant" };
+  if (user.role !== "SCHOOL_ADMIN") return { ok: false, error: "forbidden" };
+  const wanted = {
+    from: String(expected?.from ?? ""),
+    recodedCount: Number(expected?.recodedCount),
+  };
+  const result = await runWithTenant({ tenantId, slug: null }, async () => {
+    const familyId = await familyOfParent(user, tenantId, parentUserId);
+    if (!familyId) return { ok: false, error: "not-found" } as FamilyCodeResult;
+    const done = await renameFamilyCode(tenantId, familyId, String(newCode ?? ""), wanted);
+    if (!done.ok) return { ok: false, error: done.error, detail: done.detail } as FamilyCodeResult;
+    const recoded = done.recoded.map((r) => ({ from: r.from, to: r.to }));
+    // The only trace of the old code: nothing else stores it.
+    console.info("[changeFamilyCode]", {
+      tenantId,
+      actorId: user.id,
+      familyId,
+      from: done.from,
+      to: done.to,
+      fromDars: done.fromDars,
+      recoded,
+      skipped: done.skipped,
+      bumpSequenceTo: done.bumpSequenceTo,
+    });
+    return {
+      ok: true,
+      from: done.from,
+      to: done.to,
+      recoded,
+      skipped: done.skipped,
+      fromDars: done.fromDars,
+    } as FamilyCodeResult;
+  });
+  if (result.ok) {
+    revalidatePath("/admin/parents", "layout");
+    revalidatePath("/students", "layout");
+  }
+  return result;
 }

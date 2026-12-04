@@ -1312,7 +1312,9 @@ function FieldRow({
                 if (!fieldId) onUpdate({ showIf: undefined });
                 else
                   onUpdate({
-                    showIf: { fieldId, equals: field.showIf?.equals ?? "" },
+                    // Keep the values already typed; a rule with no value
+                    // yet is dropped on save (never "greyed when blank").
+                    showIf: { ...(field.showIf ?? {}), fieldId },
                   });
               }}
             >
@@ -1335,27 +1337,21 @@ function FieldRow({
           >
             {/* Multi-value OR matching. One value per line. The first save
                 migrates a legacy `equals` (single string) into `equalsAny`. */}
-            <Textarea
+            <RuleValuesTextarea
               id={`showif-eq-${field.id}`}
-              rows={2}
               disabled={!field.showIf || !!field.showIf.anyValue}
-              value={
-                field.showIf?.equalsAny
-                  ? field.showIf.equalsAny.join("\n")
-                  : field.showIf?.equals ?? ""
+              values={
+                field.showIf?.equalsAny ??
+                (field.showIf?.equals ? [field.showIf.equals] : [])
               }
-              onChange={(e) => {
+              onCommit={(lines) => {
                 if (!field.showIf) return;
-                const lines = e.target.value
-                  .split("\n")
-                  .map((s) => s.trim())
-                  .filter((s) => s.length > 0);
                 onUpdate({
                   showIf: {
                     fieldId: field.showIf.fieldId,
                     equalsAny: lines.length > 0 ? lines : undefined,
                     anyValue: field.showIf.anyValue,
-                    // Drop legacy `equals` — equalsAny supersedes it.
+                    // Legacy `equals` is dropped: equalsAny supersedes it.
                   },
                 });
               }}
@@ -1397,7 +1393,9 @@ function FieldRow({
                 if (!fieldId) onUpdate({ hideIf: undefined });
                 else
                   onUpdate({
-                    hideIf: { fieldId, equals: field.hideIf?.equals ?? "" },
+                    // Keep the values already typed; a rule with no value
+                    // yet is dropped on save (never "greyed when blank").
+                    hideIf: { ...(field.hideIf ?? {}), fieldId },
                   });
               }}
             >
@@ -1418,26 +1416,21 @@ function FieldRow({
                 : t("fieldsConfig.showIfEqualsAnyHint")
             }
           >
-            <Textarea
+            <RuleValuesTextarea
               id={`hideif-eq-${field.id}`}
-              rows={2}
               disabled={!field.hideIf || !!field.hideIf.anyValue}
-              value={
-                field.hideIf?.equalsAny
-                  ? field.hideIf.equalsAny.join("\n")
-                  : field.hideIf?.equals ?? ""
+              values={
+                field.hideIf?.equalsAny ??
+                (field.hideIf?.equals ? [field.hideIf.equals] : [])
               }
-              onChange={(e) => {
+              onCommit={(lines) => {
                 if (!field.hideIf) return;
-                const lines = e.target.value
-                  .split("\n")
-                  .map((s) => s.trim())
-                  .filter((s) => s.length > 0);
                 onUpdate({
                   hideIf: {
                     fieldId: field.hideIf.fieldId,
                     equalsAny: lines.length > 0 ? lines : undefined,
                     anyValue: field.hideIf.anyValue,
+                    // Legacy `equals` is dropped: equalsAny supersedes it.
                   },
                 });
               }}
@@ -1460,6 +1453,85 @@ function FieldRow({
                 }
               />
               {t("fieldsConfig.hideIfAnyValue")}
+            </label>
+          </Field>
+
+          {/* disableIf — grey-out. When the rule matches, the field stays
+              visible with its value but cannot be edited (e.g. "Second
+              mariage" when the situation is "Parents réunis"). */}
+          <Field
+            label={t("fieldsConfig.disableIfField")}
+            htmlFor={`disableif-field-${field.id}`}
+            hint={t("fieldsConfig.disableIfHint")}
+          >
+            <Select
+              id={`disableif-field-${field.id}`}
+              value={field.disableIf?.fieldId ?? ""}
+              onChange={(e) => {
+                const fieldId = e.target.value;
+                if (!fieldId) onUpdate({ disableIf: undefined });
+                else
+                  onUpdate({
+                    // Keep the values already typed; a rule with no value
+                    // yet is dropped on save (never "greyed when blank").
+                    disableIf: { ...(field.disableIf ?? {}), fieldId },
+                  });
+              }}
+            >
+              <option value="">{t("fieldsConfig.disableIfNone")}</option>
+              {referenceable.map((rf) => (
+                <option key={rf.id} value={rf.id}>
+                  {rf.label || rf.key || rf.id}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label={t("fieldsConfig.disableIfEquals")}
+            htmlFor={`disableif-eq-${field.id}`}
+            hint={
+              field.disableIf?.anyValue
+                ? t("fieldsConfig.disableIfAnyHint")
+                : t("fieldsConfig.showIfEqualsAnyHint")
+            }
+          >
+            <RuleValuesTextarea
+              id={`disableif-eq-${field.id}`}
+              disabled={!field.disableIf || !!field.disableIf.anyValue}
+              values={
+                field.disableIf?.equalsAny ??
+                (field.disableIf?.equals ? [field.disableIf.equals] : [])
+              }
+              onCommit={(lines) => {
+                if (!field.disableIf) return;
+                onUpdate({
+                  disableIf: {
+                    fieldId: field.disableIf.fieldId,
+                    equalsAny: lines.length > 0 ? lines : undefined,
+                    anyValue: field.disableIf.anyValue,
+                    // Legacy `equals` is dropped: equalsAny supersedes it.
+                  },
+                });
+              }}
+              placeholder="…"
+            />
+            <label className="mt-2 inline-flex items-center gap-2 text-xs text-[color:var(--color-foreground-muted)]">
+              <input
+                type="checkbox"
+                disabled={!field.disableIf}
+                checked={!!field.disableIf?.anyValue}
+                onChange={(e) =>
+                  onUpdate({
+                    disableIf: field.disableIf
+                      ? {
+                          ...field.disableIf,
+                          anyValue: e.target.checked || undefined,
+                        }
+                      : undefined,
+                  })
+                }
+              />
+              {t("fieldsConfig.disableIfAnyValue")}
             </label>
           </Field>
 
@@ -1563,5 +1635,51 @@ function FieldRow({
         </div>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * "… vaut" box of a show/hide/grey rule: one value per line. Keeps the raw
+ * text while typing (so "Parents réunis" keeps its space and Enter starts a
+ * new line) and hands over the trimmed, non-empty lines when focus leaves.
+ */
+function RuleValuesTextarea({
+  id,
+  values,
+  disabled,
+  placeholder,
+  onCommit,
+}: {
+  id: string;
+  values: string[];
+  disabled?: boolean;
+  placeholder?: string;
+  onCommit: (lines: string[]) => void;
+}) {
+  const joined = values.join("\n");
+  const [draft, setDraft] = useState(joined);
+  const [synced, setSynced] = useState(joined);
+  // Outside change (rule cleared, other source): show the new values.
+  if (joined !== synced) {
+    setSynced(joined);
+    setDraft(joined);
+  }
+  return (
+    <Textarea
+      id={id}
+      rows={2}
+      disabled={disabled}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        const lines = draft
+          .split("\n")
+          .map((v) => v.trim())
+          .filter((v) => v.length > 0);
+        if (lines.join("\n") !== joined) onCommit(lines);
+        else setDraft(joined);
+      }}
+      placeholder={placeholder}
+    />
   );
 }

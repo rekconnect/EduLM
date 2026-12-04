@@ -552,6 +552,34 @@ function backfillFieldKeys(raw: unknown): void {
   }
 }
 
+/**
+ * A show/hide/grey rule whose source is picked but no value given yet (no
+ * "any value" tick, no `equals`, no `equalsAny`) means "no rule". Drop it
+ * before validation, so half-filled rule boxes don't fail the whole save.
+ */
+function dropIncompleteRules(raw: unknown): void {
+  if (!raw || typeof raw !== "object") return;
+  const fields = (raw as { fields?: unknown }).fields;
+  if (!Array.isArray(fields)) return;
+  for (const f of fields) {
+    if (!f || typeof f !== "object") continue;
+    for (const k of ["showIf", "hideIf", "disableIf"] as const) {
+      const r = (f as Record<string, unknown>)[k];
+      if (r === undefined) continue;
+      if (!r || typeof r !== "object") {
+        delete (f as Record<string, unknown>)[k];
+        continue;
+      }
+      const rule = r as { anyValue?: unknown; equals?: unknown; equalsAny?: unknown };
+      const complete =
+        rule.anyValue === true ||
+        typeof rule.equals === "string" ||
+        (Array.isArray(rule.equalsAny) && rule.equalsAny.length > 0);
+      if (!complete) delete (f as Record<string, unknown>)[k];
+    }
+  }
+}
+
 const fieldSchema = z.object({
   id: z.string().trim().min(1).max(80),
   key: z.string().trim().min(1).max(80),
@@ -607,6 +635,21 @@ const fieldSchema = z.object({
         typeof s.equals === "string" ||
         (Array.isArray(s.equalsAny) && s.equalsAny.length > 0),
       "hideIf needs anyValue, equals, or equalsAny",
+    )
+    .optional(),
+  disableIf: z
+    .object({
+      fieldId: z.string().trim().min(1).max(80),
+      equals: z.string().trim().max(200).optional(),
+      equalsAny: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
+      anyValue: z.boolean().optional(),
+    })
+    .refine(
+      (s) =>
+        s.anyValue === true ||
+        typeof s.equals === "string" ||
+        (Array.isArray(s.equalsAny) && s.equalsAny.length > 0),
+      "disableIf needs anyValue, equals, or equalsAny",
     )
     .optional(),
   optionsSource: z
@@ -713,6 +756,7 @@ export async function updateParentCreateConfig(
     return { ok: false, error: "invalid-json" };
   }
   backfillFieldKeys(parsedRaw);
+  dropIncompleteRules(parsedRaw);
   const parsed = parentCreateConfigSchema.safeParse(parsedRaw);
   if (!parsed.success) {
     console.error(
@@ -751,11 +795,15 @@ export async function updateParentCreateConfig(
 // ─── Student-create form config (mirror of parent-create) ──────────
 
 const studentCreateConfigSchema = z.object({
+  // Must list every STUDENT_CREATE_BUILTIN_KEYS entry: zod drops unknown
+  // keys, so a missing one silently loses its mode on save.
   builtin: z.object({
+    classId: z.enum(BUILTIN_MODES_ENUM),
     dob: z.enum(BUILTIN_MODES_ENUM),
     gender: z.enum(BUILTIN_MODES_ENUM),
     nationality: z.enum(BUILTIN_MODES_ENUM),
     nationality2: z.enum(BUILTIN_MODES_ENUM),
+    nationality3: z.enum(BUILTIN_MODES_ENUM),
     placeOfBirth: z.enum(BUILTIN_MODES_ENUM),
     address: z.enum(BUILTIN_MODES_ENUM),
     city: z.enum(BUILTIN_MODES_ENUM),
@@ -796,6 +844,7 @@ export async function updateStudentCreateConfig(
     return { ok: false, error: "invalid-json" };
   }
   backfillFieldKeys(parsedRaw);
+  dropIncompleteRules(parsedRaw);
   const parsed = studentCreateConfigSchema.safeParse(parsedRaw);
   if (!parsed.success) {
     console.error(
@@ -853,6 +902,7 @@ export async function updateEntityFieldsConfig(
   }
 
   backfillFieldKeys(parsedRaw);
+  dropIncompleteRules(parsedRaw);
   const parsed = fieldsConfigSchema.safeParse(parsedRaw);
   if (!parsed.success) {
     console.error(

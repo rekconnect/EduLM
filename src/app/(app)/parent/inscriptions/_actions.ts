@@ -13,6 +13,7 @@ import {
 } from "@/lib/financial-responsible";
 import {
   evaluateShowIf,
+  evaluateDisableIf,
   fieldRequiredOnForm,
   fieldVisibleOnForm,
   missingRequiredOnForm,
@@ -859,6 +860,7 @@ export async function submitDossier(
       if (f.active === false) continue;
       if (!fieldVisibleOnForm(f, { renewal })) continue;
       if (!evaluateShowIf(f, mergedAns)) continue;
+      if (evaluateDisableIf(f, mergedAns)) continue;
       if (!fieldRequiredOnForm(f, { renewal })) continue;
       let value: string;
       if (f.dossierBoundTo) {
@@ -1478,6 +1480,7 @@ function missingResponsableFields(
   for (const f of parentConfig.fields) {
     if (f.id === "nom") continue; // handled above
     if (!f.required || !evaluateShowIf(f, answers)) continue;
+    if (evaluateDisableIf(f, answers)) continue;
     if ((answers[f.id]?.trim().length ?? 0) === 0) missing.push(f.label);
   }
   return missing;

@@ -22,6 +22,7 @@ export const STUDENT_CREATE_BUILTIN_KEYS = [
   "gender",
   "nationality",
   "nationality2",
+  "nationality3",
   "placeOfBirth",
   "address",
   "city",
@@ -83,6 +84,8 @@ export function studentCreateDefaultLabel(
       return tAdm("fieldChildNationality1");
     case "nationality2":
       return tAdm("fieldChildNationality2");
+    case "nationality3":
+      return tAdm("fieldChildNationality3");
     case "placeOfBirth":
       return tAdm("fieldChildPlaceOfBirth");
     case "address":
@@ -125,6 +128,7 @@ export const DEFAULT_STUDENT_CREATE_CONFIG: StudentCreateConfig = {
     gender: "optional",
     nationality: "optional",
     nationality2: "optional",
+    nationality3: "optional",
     placeOfBirth: "optional",
     address: "hidden",
     city: "hidden",

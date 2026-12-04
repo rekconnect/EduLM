@@ -7,7 +7,12 @@ import { Plus, Trash2, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
-import { FIELD_TYPES, slugifyKey, type FieldDef } from "@/lib/entity-fields";
+import {
+  FIELD_TYPES,
+  slugifyKey,
+  uniqueFieldKey,
+  type FieldDef,
+} from "@/lib/entity-fields";
 import {
   type BuiltinFieldMode,
   type ParentCreateConfig,
@@ -100,7 +105,9 @@ export function ParentCreateFieldsForm({
       ...prev,
       {
         id: newId(),
-        key: `custom_${prev.length + 1}`,
+        // Never a key another field already has: after a deletion the
+        // count alone would hand out the same one twice.
+        key: uniqueFieldKey(`custom_${prev.length + 1}`, prev),
         label: "",
         type: "short_text",
         required: false,

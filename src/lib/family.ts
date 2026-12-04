@@ -520,13 +520,38 @@ const isFilled = (v: string | null | undefined): v is string =>
 /** Compared without regard to case or spacing: "Imm. A" is "imm.  a". */
 const normalized = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
 
-/** A stored answer of a household field: id slot first, then key slot. */
+/**
+ * A stored answer of a household field: the id slot, or the key slot when the
+ * id slot holds nothing (a blank id slot must not hide a filled key slot — the
+ * family fiche shows the key slot). Only plain values: a list or an object
+ * stored there is not an address detail and is never copied around.
+ */
 function answerOf(raw: unknown, field: { id: string; key: string }): string {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "";
   const rec = raw as Record<string, unknown>;
-  const v = rec[field.id] ?? rec[field.key];
-  return (typeof v === "string" ? v : v == null ? "" : String(v)).trim();
+  for (const slot of [field.id, field.key]) {
+    const v = rec[slot];
+    const text =
+      typeof v === "string"
+        ? v.trim()
+        : typeof v === "number" || typeof v === "boolean"
+          ? String(v)
+          : "";
+    if (text) return text;
+  }
+  return "";
 }
+
+/**
+ * The address columns that say WHICH address it is. The country is written
+ * ("Liban") by every save of the dossier's household tab, even a blank one,
+ * and the postal code has no field: neither tells two addresses apart.
+ */
+const ADDRESS_PIECES: ReadonlySet<string> = new Set([
+  "addressStreet",
+  "addressHood",
+  "addressCity",
+]);
 
 /** Rank of a child inside its family: the number its child code ends with. */
 function kidRank(familyCode: string, customAnswers: unknown): number {
@@ -617,10 +642,11 @@ async function computeRegroupPlan(
     if (student.darsStudentId != null) return blocked("dars-child");
     if (student._count.invoices > 0) return blocked("invoices");
     if (readKidCode(student.customAnswers)) return blocked("orphan-code");
-    movedStudents.set(student.id, null);
   }
 
-  const sources: Array<HouseholdRow & { code: string; createdAt: Date }> = [];
+  const sources: Array<
+    HouseholdRow & { code: string; createdAt: Date; guardianIds: string[] }
+  > = [];
   for (const familyId of [...sourceIds].sort()) {
     const source = await client.family.findUnique({
       where: { id: familyId },
@@ -681,7 +707,7 @@ async function computeRegroupPlan(
       return blocked("dars-child");
     }
 
-    sources.push(source);
+    sources.push({ ...source, guardianIds: source.guardians.map((g) => g.id) });
     for (const g of source.guardians) movedGuardians.set(g.id, g.userId);
     // Elder first: the children keep their order under the new code.
     const kids = [...source.students].sort(
@@ -692,6 +718,9 @@ async function computeRegroupPlan(
     );
     for (const s of kids) movedStudents.set(s.id, readKidCode(s.customAnswers));
   }
+  // The child that had no family comes last: it never had a rank, the
+  // children of the emptied codes keep theirs.
+  if (!student.familyId) movedStudents.set(student.id, null);
 
   if (movedGuardians.size === 0 && movedStudents.size === 0) {
     return blocked("nothing-to-do");
@@ -706,6 +735,12 @@ async function computeRegroupPlan(
         guardianId: { in: movingGuardianIds },
         student: {
           familyId: { not: null, notIn: [targetFamilyId, ...sourceIds] },
+          // A child of this same parent principal is this family's too,
+          // wherever it sits: it is regrouped from its own page and does not
+          // hold its parent back.
+          NOT: {
+            guardianLinks: { some: { guardianId: principal.id, isPrimary: true } },
+          },
         },
       },
     });
@@ -727,25 +762,55 @@ async function computeRegroupPlan(
   sources.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   const rows: HouseholdRow[] = [target, ...sources];
   const householdFill: HouseholdFill = {};
+  // Which pieces of an address each side knows: "settled" is the principal's
+  // code with the parents already under it, "joining" the emptied codes with
+  // the parents who move.
+  const settledPieces = new Set<string>();
+  const joiningPieces = new Set<string>();
   let addressDiffers = false;
   for (const k of ADDRESS_COLUMNS) {
     const values = rows.map((r) => r[k]).filter(isFilled);
     if (new Set(values.map(normalized)).size > 1) addressDiffers = true;
     const known = values[0];
     if (!isFilled(target[k]) && known !== undefined) householdFill[k] = known;
+    if (ADDRESS_PIECES.has(k)) {
+      if (isFilled(target[k])) settledPieces.add(k);
+      if (sources.some((src) => isFilled(src[k]))) joiningPieces.add(k);
+    }
   }
   let imageRightsDiffer = false;
+  /** Parents of the emptied codes whose image-rights answers would be carried. */
+  const consentGivers = new Set<string>();
+  let carriesImageRights = false;
   for (const k of IMAGE_RIGHTS_COLUMNS) {
     const values = rows.map((r) => r[k]).filter((v): v is boolean => v != null);
     if (new Set(values).size > 1) imageRightsDiffer = true;
     const known = values[0];
-    if (target[k] == null && known !== undefined) householdFill[k] = known;
+    if (target[k] == null && known !== undefined) {
+      householdFill[k] = known;
+      carriesImageRights = true;
+      for (const src of sources) {
+        if (src[k] != null) for (const id of src.guardianIds) consentGivers.add(id);
+      }
+    }
   }
   if (target.imageRightsAnsweredAt == null) {
-    const at = sources.find((s) => s.imageRightsAnsweredAt != null);
+    const at = sources.find((src) => src.imageRightsAnsweredAt != null);
     if (at?.imageRightsAnsweredAt) householdFill.imageRightsAnsweredAt = at.imageRightsAnsweredAt;
   }
-  if (!addressDiffers && opts.answerFields?.length && movingGuardianIds.length > 0) {
+  if (!imageRightsDiffer && carriesImageRights) {
+    // Consent is given by a child's own parents. Answers of an emptied code
+    // must not become those of a child already under the principal's code
+    // whose parents are other people and never answered.
+    const strangers = await client.student.count({
+      where: {
+        familyId: targetFamilyId,
+        NOT: { guardianLinks: { some: { guardianId: { in: [...consentGivers] } } } },
+      },
+    });
+    if (strangers > 0) imageRightsDiffer = true;
+  }
+  if (!addressDiffers && opts.answerFields?.length) {
     // The address details each parent holds a copy of. A parent who joins
     // must not bring a different one; copies that already differ inside the
     // principal's code are not this regrouping's business.
@@ -759,17 +824,32 @@ async function computeRegroupPlan(
     for (const f of opts.answerFields) {
       const settled = new Set<string>();
       const all = new Set<string>();
+      let joining = false;
       for (const p of people) {
         const v = answerOf(p.user.customAnswers, f);
         if (!v) continue;
         all.add(normalized(v));
-        if (!moving.has(p.id)) settled.add(normalized(v));
+        if (moving.has(p.id)) joining = true;
+        else settled.add(normalized(v));
       }
       if (all.size > Math.max(1, settled.size)) {
         addressDiffers = true;
         break;
       }
+      if (settled.size > 0) settledPieces.add(`answer:${f.id}`);
+      if (joining) joiningPieces.add(`answer:${f.id}`);
     }
+  }
+  // Two partial addresses with no piece in common (a street here, a building
+  // there) cannot be told to be the same address: joining them would write
+  // one that nobody gave.
+  if (
+    !addressDiffers &&
+    settledPieces.size > 0 &&
+    joiningPieces.size > 0 &&
+    ![...settledPieces].some((piece) => joiningPieces.has(piece))
+  ) {
+    addressDiffers = true;
   }
   if (addressDiffers || imageRightsDiffer) {
     return {
@@ -842,7 +922,12 @@ const sameCodes = (a: readonly string[], b: readonly string[]) =>
 export async function regroupFamily(
   studentId: string,
   opts: RegroupOptions & {
-    expected?: { targetCode: string; emptiedCodes: readonly string[] };
+    expected?: {
+      targetCode: string;
+      emptiedCodes: readonly string[];
+      /** Children announced as changing code. */
+      recodedCount?: number;
+    };
   } = {},
 ): Promise<RegroupResult> {
   const u = unscopedDb();
@@ -879,7 +964,9 @@ export async function regroupFamily(
       if (
         opts.expected &&
         (plan.targetCode !== opts.expected.targetCode ||
-          !sameCodes(plan.emptiedCodes, opts.expected.emptiedCodes))
+          !sameCodes(plan.emptiedCodes, opts.expected.emptiedCodes) ||
+          (opts.expected.recodedCount !== undefined &&
+            plan.movedStudents.length !== opts.expected.recodedCount))
       ) {
         return changed;
       }
@@ -891,11 +978,24 @@ export async function regroupFamily(
         });
       }
 
+      // The locks are on family rows: they stop anyone from JOINING these
+      // codes, not a code-less parent or child from being placed elsewhere in
+      // the meantime, nor someone from leaving an emptied code. So each move
+      // is conditional on what the plan saw, and a miss rolls everything back.
+      const stillWherePlanned = {
+        OR: [{ familyId: null }, { familyId: { in: plan.emptiedFamilyIds } }],
+      };
       if (plan.movedGuardians.length > 0) {
-        await tx.guardian.updateMany({
-          where: { id: { in: plan.movedGuardians.map((g) => g.guardianId) } },
+        const movedNow = await tx.guardian.updateMany({
+          where: {
+            id: { in: plan.movedGuardians.map((g) => g.guardianId) },
+            ...stillWherePlanned,
+          },
           data: { familyId: plan.targetFamilyId },
         });
+        if (movedNow.count !== plan.movedGuardians.length) {
+          throw new Error("regroup: a parent moved meanwhile — rolled back");
+        }
       }
 
       // Every parent of the regrouped family holds the same address details:
@@ -959,15 +1059,21 @@ export async function regroupFamily(
           nextKidIndex(plan.targetCode, siblings),
         );
         const next = withKidCode(row?.customAnswers, to);
-        await tx.student.update({
-          where: { id: moved.studentId },
+        const movedNow = await tx.student.updateMany({
+          where: { id: moved.studentId, ...stillWherePlanned },
           data: {
             familyId: plan.targetFamilyId,
             customAnswers: next as Prisma.InputJsonValue,
           },
         });
+        if (movedNow.count !== 1) {
+          throw new Error("regroup: a child moved meanwhile — rolled back");
+        }
         siblings.push({ customAnswers: next });
-        recoded.push({ studentId: moved.studentId, from: moved.currentChildCode, to });
+        // (h) a child whose code happens to be the one it gets did not change.
+        if (to !== moved.currentChildCode) {
+          recoded.push({ studentId: moved.studentId, from: moved.currentChildCode, to });
+        }
       }
 
       if (plan.emptiedFamilyIds.length > 0) {

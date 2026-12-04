@@ -1700,7 +1700,7 @@
     "regroupDone": "Family regrouped under code {code}.",
     "regroupFailed": "The family could not be regrouped: its situation has changed. Reload the page.",
     "regroupDoneRecoded": "Family regrouped under code {code}. {count, plural, one {New child code} other {New child codes}}: {list}.",
-    "regroupBlockedHousehold": "This child and its parents are spread over several family codes. They cannot be regrouped under the primary parent's code {code} yet: {what, select, address {the recorded address is not the same from one code to the other} imageRights {the image-rights answers are not the same from one code to the other} other {the address and the image-rights answers are not the same from one code to the other}}. Make them match in the parents' records, then come back to this page."
+    "regroupBlockedHousehold": "This child and its parents are not all under the same family code. They cannot be regrouped under the primary parent's code {code} yet: {what, select, address {the recorded address is not the same for everyone} imageRights {the image-rights answers are not the same for everyone} other {the address and the image-rights answers are not the same for everyone}}. Make them match in the parents' records, then come back to this page."
   },
   "common": {
     "selectDate": "Select a date",

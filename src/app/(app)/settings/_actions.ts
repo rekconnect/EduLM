@@ -516,6 +516,7 @@ import {
   conflictingFieldKeys,
   parseEntityFieldsConfig,
   slugifyKey,
+  uniqueFieldKey,
   type EntityType,
 } from "@/lib/entity-fields";
 
@@ -808,9 +809,18 @@ export async function updateStudentCreateConfig(
   const cleanedFields = parsed.data.fields.filter((f) =>
     categoryIds.has(f.categoryId),
   );
-  const finalFields = cleanedFields.map((f) =>
-    f.type === "select" ? f : { ...f, options: undefined },
-  );
+  // "Ajouter un élève" names each custom input by its key: two fields on one
+  // key would post two values under one name and the second would be dropped
+  // without a word. This editor shows no key, so a clash is repaired here
+  // rather than refused (nothing else reads answers back through these keys).
+  const keptKeys: Array<{ id: string; key: string }> = [];
+  const finalFields = cleanedFields.map((f) => {
+    const base = f.key.trim();
+    const key = base ? uniqueFieldKey(base, keptKeys) : f.key;
+    keptKeys.push({ id: f.id, key });
+    const withKey = key === f.key ? f : { ...f, key };
+    return withKey.type === "select" ? withKey : { ...withKey, options: undefined };
+  });
 
   await unscopedDb().tenant.update({
     where: { id: user.tenantId },

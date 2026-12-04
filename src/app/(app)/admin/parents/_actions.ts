@@ -680,7 +680,7 @@ export async function linkGuardianToStudent(
  */
 export async function regroupStudentFamily(
   studentId: string,
-  expected: { targetCode: string; emptiedCodes: string[] },
+  expected: { targetCode: string; emptiedCodes: string[]; recodedCount: number },
 ): Promise<{
   ok: boolean;
   targetCode?: string;
@@ -698,6 +698,8 @@ export async function regroupStudentFamily(
     emptiedCodes: Array.isArray(expected?.emptiedCodes)
       ? expected.emptiedCodes.map(String)
       : [],
+    // Not a number (a stale client) can only ever be refused as "changed".
+    recodedCount: Number(expected?.recodedCount),
   };
   const result = await runWithTenant({ tenantId, slug: null }, async () => {
     // Tenant fence: the family helpers work by id, outside the scoped client.

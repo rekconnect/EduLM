@@ -1700,7 +1700,7 @@
     "regroupDone": "Famille regroupée sous le code {code}.",
     "regroupFailed": "Le regroupement n'a pas pu être fait : la situation de la famille a changé. Rechargez la page.",
     "regroupDoneRecoded": "Famille regroupée sous le code {code}. {count, plural, one {Nouveau code élève} other {Nouveaux codes élève}} : {list}.",
-    "regroupBlockedHousehold": "Cet enfant et ses parents sont répartis sur plusieurs codes famille. Ils ne peuvent pas encore être regroupés sous le code {code} du parent principal : {what, select, address {l'adresse enregistrée n'est pas la même d'un code à l'autre} imageRights {les réponses de droit à l'image ne sont pas les mêmes d'un code à l'autre} other {l'adresse et les réponses de droit à l'image ne sont pas les mêmes d'un code à l'autre}}. Faites-les concorder dans la fiche des parents, puis revenez sur cette page."
+    "regroupBlockedHousehold": "Cet enfant et ses parents ne sont pas tous sous le même code famille. Ils ne peuvent pas encore être regroupés sous le code {code} du parent principal : {what, select, address {l'adresse enregistrée n'est pas la même pour tous} imageRights {les réponses de droit à l'image ne sont pas les mêmes pour tous} other {l'adresse et les réponses de droit à l'image ne sont pas les mêmes pour tous}}. Faites-les concorder dans la fiche des parents, puis revenez sur cette page."
   },
   "common": {
     "selectDate": "Sélectionner une date",

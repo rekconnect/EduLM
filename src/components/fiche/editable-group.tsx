@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Pencil, Check, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Input, Select, Textarea } from "@/components/ui/input";
-import { evaluateShowIf, type FieldDef } from "@/lib/entity-fields";
+import { evaluateDisableIf, evaluateShowIf, type FieldDef } from "@/lib/entity-fields";
 import { CLASS_FIELD_KEY } from "@/lib/class-field";
 
 type ClassOption = { id: string; name: string };
@@ -21,15 +21,19 @@ function EditField({
   value,
   onChange,
   classOptions,
+  disabled = false,
 }: {
   field: FieldDef;
   value: string;
   onChange: (v: string) => void;
   classOptions?: ClassOption[];
+  /** Greyed out by the field's disableIf rule: shown, not editable. */
+  disabled?: boolean;
 }) {
   const common = {
     id: `e-${field.key}`,
     value,
+    disabled,
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
       onChange(e.target.value),
   };
@@ -145,9 +149,14 @@ export function EditableGroup({
 
   // Honor conditional visibility (showIf / hideIf). Recomputes from `values`,
   // so toggling e.g. Transport = Non hides Aller/Retour live while editing.
-  // Answers are keyed by field key, which equals the field id for our config,
-  // so the rules' fieldId references resolve correctly.
-  const visible = fields.filter((f) => evaluateShowIf(f, values));
+  // Answers are keyed by field key; rules point at a field id. Dars fields
+  // have id === key, fields made in Settings may not: alias both, so a rule
+  // on a field of this group resolves either way.
+  const ruleValues: Record<string, string> = { ...values };
+  for (const f of fields) {
+    if (f.id !== f.key && !(f.id in ruleValues)) ruleValues[f.id] = values[f.key] ?? "";
+  }
+  const visible = fields.filter((f) => evaluateShowIf(f, ruleValues));
 
   function save() {
     start(async () => {
@@ -225,6 +234,7 @@ export function EditableGroup({
               value={values[f.key] ?? ""}
               onChange={(v) => set(f.key, v)}
               classOptions={classOptions}
+              disabled={evaluateDisableIf(f, ruleValues)}
             />
           ))}
         </div>

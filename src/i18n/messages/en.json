@@ -363,7 +363,13 @@
       "niveauSourceMissing": "No \"Establishment\" field exists yet. Add one first in this configuration.",
       "presetHint": "Options come from a built-in list ({count} entries). No need to enter options manually.",
       "dynamicHint": "Options are pulled from the Establishments list configured higher up this page.",
-      "noFieldsConfigured": "No custom fields configured yet. Configure them in settings."
+      "noFieldsConfigured": "No custom fields configured yet. Configure them in settings.",
+      "disableIfField": "Grey out when …",
+      "disableIfHint": "The field stays visible with its value but can no longer be edited when this rule matches (e.g. grey out \"Second mariage\" when the situation is \"Parents réunis\"). The stored value is never erased.",
+      "disableIfNone": "Never grey out",
+      "disableIfEquals": "… equals",
+      "disableIfAnyValue": "Any value selected",
+      "disableIfAnyHint": "The field is greyed out as soon as any value is filled in the source field."
     },
     "appearance": {
       "title": "Appearance",
@@ -1106,6 +1112,7 @@
     "fieldChildNationality": "Nationality",
     "fieldChildNationality1": "Nationality 1",
     "fieldChildNationality2": "Nationality 2",
+    "fieldChildNationality3": "Nationality 3",
     "dossierStateLabel": "Dossier state",
     "dossierState": {
       "open": "Open",
@@ -1703,7 +1710,18 @@
     "regroupDone": "Family regrouped under code {code}.",
     "regroupFailed": "The family could not be regrouped: its situation has changed. Reload the page.",
     "regroupDoneRecoded": "Family regrouped under code {code}. {count, plural, one {New child code} other {New child codes}}: {list}.",
-    "regroupBlockedHousehold": "This child and its parents are not all under the same family code. They cannot be regrouped under the primary parent's code {code} yet: {what, select, address {the recorded address is not the same for everyone} imageRights {the image-rights answers are not the same for everyone} other {the address and the image-rights answers are not the same for everyone}}. Make them match in the parents' records, then come back to this page."
+    "regroupBlockedHousehold": "This child and its parents are not all under the same family code. They cannot be regrouped under the primary parent's code {code} yet: {what, select, address {the recorded address is not the same for everyone} imageRights {the image-rights answers are not the same for everyone} other {the address and the image-rights answers are not the same for everyone}}. Make them match in the parents' records, then come back to this page.",
+    "changeCodeHint": "Current family code: {code}. You can change it: the children's codes follow (same number, new family code).",
+    "changeCodeLabel": "New family code",
+    "changeCodeAction": "Change the code",
+    "changeCodeConfirm": "Change family code {from} to {to}?{recodedCount, plural, =0 {} one { The child's code changes too: {list}.} other { The codes of the # children change too: {list}.}}{skipped, plural, =0 {} one { One child whose code does not start with {from} keeps it.} other { # children whose code does not start with {from} keep theirs.}}{dars, select, yes { This family comes from Dars, which keeps the old code.} other {}}",
+    "changeCodeDone": "Family code changed: {from} → {to}.",
+    "changeCodeInvalid": "Invalid code: letters, digits and dashes only, 16 characters at most.",
+    "changeCodeSame": "That is already this family's code.",
+    "changeCodeTaken": "Code {to} is already used by another family.",
+    "changeCodeChildTaken": "Student code {detail} already belongs to a child of another family: choose another family code.",
+    "changeCodeChanged": "The family changed in the meantime: reload the page and try again.",
+    "changeCodeError": "The family code could not be changed."
   },
   "common": {
     "selectDate": "Select a date",

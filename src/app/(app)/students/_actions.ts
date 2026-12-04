@@ -112,10 +112,13 @@ export async function createStudent(
     const v = String(formData.get(f.key) ?? "").trim();
     if (v) customAnswers[f.key] = v;
   }
-  // nationality2 is a standard create-form field but has no Student column —
-  // store it in customAnswers when the admin filled it.
+  // Nationalities 2 and 3 are standard create-form fields with no Student
+  // column: they go to customAnswers under the keys the student fiche, the
+  // reports and the Dars import use ("nationalite2" / "nationalite3").
   const nat2 = String(formData.get("nationality2") ?? "").trim();
-  if (nat2) customAnswers["nationality2"] = nat2;
+  if (nat2) customAnswers["nationalite2"] = nat2;
+  const nat3 = String(formData.get("nationality3") ?? "").trim();
+  if (nat3) customAnswers["nationalite3"] = nat3;
 
   // Class picker: the pupil is placed in a class of the ACTIVE year at creation
   // (a real Enrollment), which is what makes them show up in the Élèves list.

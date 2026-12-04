@@ -7,6 +7,7 @@ import { Input, Select, Textarea } from "@/components/ui/input";
 import {
   ESTABLISHMENT_NIVEAU_SEPARATOR,
   evaluateShowIf,
+  evaluateDisableIf,
   fieldsByCategory,
   type EntityFieldsConfig,
   type FieldDef,
@@ -286,7 +287,7 @@ export function FieldsRenderer({
                         onChange={(v) => onChange(f.id, v)}
                         extras={extras}
                         allAnswers={answers}
-                        disabled={disabled || (renewal && f.renewalPrefill === "locked") || (!!editableOnlyCategoryId && f.categoryId !== editableOnlyCategoryId)}
+                        disabled={disabled || evaluateDisableIf(f, answers) || (renewal && f.renewalPrefill === "locked") || (!!editableOnlyCategoryId && f.categoryId !== editableOnlyCategoryId)}
                         unlockBound={unlockBound}
                         keepUnlisted={keepUnlistedValues}
                       />
@@ -307,7 +308,7 @@ export function FieldsRenderer({
                       onChange={(v) => onChange(f.id, v)}
                       extras={extras}
                       allAnswers={answers}
-                      disabled={disabled || (renewal && f.renewalPrefill === "locked") || (!!editableOnlyCategoryId && f.categoryId !== editableOnlyCategoryId)}
+                      disabled={disabled || evaluateDisableIf(f, answers) || (renewal && f.renewalPrefill === "locked") || (!!editableOnlyCategoryId && f.categoryId !== editableOnlyCategoryId)}
                       unlockBound={unlockBound}
                       keepUnlisted={keepUnlistedValues}
                     />
@@ -320,7 +321,7 @@ export function FieldsRenderer({
                     onChange={(v) => onChange(f.id, v)}
                     extras={extras}
                     allAnswers={answers}
-                    disabled={disabled || (renewal && f.renewalPrefill === "locked") || (!!editableOnlyCategoryId && f.categoryId !== editableOnlyCategoryId)}
+                    disabled={disabled || evaluateDisableIf(f, answers) || (renewal && f.renewalPrefill === "locked") || (!!editableOnlyCategoryId && f.categoryId !== editableOnlyCategoryId)}
                     unlockBound={unlockBound}
                     keepUnlisted={keepUnlistedValues}
                   />

@@ -5,6 +5,10 @@
  * Safety:
  *  - Only families with a Dars root + a NON-EMPTY, UNIQUE ParentCode get
  *    re-coded. Blank or duplicated ParentCodes keep their current F- code.
+ *  - Only families still on a generated "F-#####" code are touched: a family
+ *    already on its Dars code, or renamed by an admin (Parents → Code
+ *    famille, which also recodes the children), is left alone.
+ *  - A Dars code already carried by another family is skipped (reported).
  *  - Idempotent — re-running is safe.
  *
  * DRY RUN by default; --confirm to write.
@@ -47,6 +51,13 @@ async function main() {
   const plan: Array<{ id: string; from: string; to: string }> = [];
   let blank = 0;
   let dup = 0;
+  let notGenerated = 0;
+  let taken = 0;
+  const usedCodes = new Set(
+    (
+      await prisma.family.findMany({ where: { tenantId: tenant.id }, select: { code: true } })
+    ).map((f) => f.code.toLowerCase()),
+  );
   for (const f of families) {
     const pc = codeByRoot.get(Number(f.darsRootParentId));
     if (!pc) {
@@ -57,13 +68,24 @@ async function main() {
       dup++;
       continue;
     }
-    if (f.code !== pc) plan.push({ id: f.id, from: f.code, to: pc });
+    if (f.code === pc) continue;
+    if (!/^F-\d+$/.test(f.code)) {
+      notGenerated++;
+      continue;
+    }
+    if (usedCodes.has(pc.toLowerCase())) {
+      taken++;
+      continue;
+    }
+    plan.push({ id: f.id, from: f.code, to: pc });
   }
 
   console.log(`Families with Dars root:      ${families.length}`);
   console.log(`Will re-code to Dars code:    ${plan.length}`);
   console.log(`Kept (blank ParentCode):      ${blank}`);
   console.log(`Kept (duplicate ParentCode):  ${dup}`);
+  console.log(`Kept (code not F-#####):      ${notGenerated}`);
+  console.log(`Kept (Dars code already used): ${taken}`);
   console.log("Sample:", JSON.stringify(plan.slice(0, 6)));
 
   if (!confirm) {

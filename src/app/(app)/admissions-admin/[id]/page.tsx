@@ -818,6 +818,7 @@ export default async function AdmissionsAdminDetailPage({
               ) : null}
               <Row label="Nationalité 1" value={app.childNationality ?? ""} />
               <Row label="Nationalité 2" value={app.childNationality2 ?? ""} />
+              <Row label="Nationalité 3" value={studentAns.nationalite3 ?? ""} />
             </dl>
           </CardBody>
         </Card>

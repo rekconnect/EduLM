@@ -599,6 +599,7 @@ export default async function StudentDetailPage({
       "type_famille",
       "nationalite1",
       "nationalite2",
+      "nationalite3",
       "caza_registre",
       "lieu_registre",
       "communaute",

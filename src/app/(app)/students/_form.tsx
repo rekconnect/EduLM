@@ -94,7 +94,7 @@ export function StudentForm({
     return typeof v === "string" ? v : "";
   };
 
-  // nationality2 isn't a typed StudentInput key (it's stored in customAnswers),
+  // nationality2/3 aren't typed StudentInput keys (stored in customAnswers),
   // so read errors through a loose lookup.
   const errorFor = (key: string) =>
     (state.errors as Record<string, string> | undefined)?.[key];
@@ -159,7 +159,7 @@ export function StudentForm({
         </Field>
       );
     }
-    if (k === "nationality" || k === "nationality2") {
+    if (k === "nationality" || k === "nationality2" || k === "nationality3") {
       return (
         <Field key={k} label={label} htmlFor={k} required={req(k)} error={errorFor(k)}>
           <Select id={k} name={k} defaultValue={initVal(k)} required={req(k)}>

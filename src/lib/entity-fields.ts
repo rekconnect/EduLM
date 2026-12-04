@@ -241,6 +241,12 @@ export type FieldDef = {
    */
   hideIf?: ConditionalRule;
   /**
+   * Conditional GREY-OUT. When this rule matches, the field stays visible
+   * with its current value but cannot be edited (e.g. "Second mariage" when
+   * the situation is "Parents réunis"). Never clears the stored value.
+   */
+  disableIf?: ConditionalRule;
+  /**
    * Cross-field options source. Used by types like `lebanon_town_for_kaza`:
    * the field's dropdown options derive from looking up `answers[fieldId]`
    * in a built-in mapping. Admin picks the source field at config time.
@@ -381,6 +387,9 @@ export function parseEntityFieldsConfig(raw: unknown): EntityFieldsConfig {
             : undefined,
           hideIf: isCondition(f.hideIf)
             ? cloneRule(f.hideIf)
+            : undefined,
+          disableIf: isCondition(f.disableIf)
+            ? cloneRule(f.disableIf)
             : undefined,
           optionsSource: isOptionsSource(f.optionsSource)
             ? f.optionsSource
@@ -628,6 +637,17 @@ function matchesRule(
  *   2. `showIf` exists → must match
  *   3. No conditions → show
  */
+/**
+ * True when the field is greyed out (visible, not editable) for this answer
+ * set: its `disableIf` rule matches.
+ */
+export function evaluateDisableIf(
+  field: FieldDef,
+  answers: Record<string, string>,
+): boolean {
+  return !!field.disableIf && matchesRule(field.disableIf, answers);
+}
+
 export function evaluateShowIf(
   field: FieldDef,
   answers: Record<string, string>,
@@ -747,6 +767,8 @@ export function missingRequiredOnForm(
     if (f.active === false) continue;
     if (!fieldVisibleOnForm(f, opts)) continue;
     if (!evaluateShowIf(f, ans)) continue;
+    // A greyed-out field cannot be filled in, so it cannot be demanded.
+    if (evaluateDisableIf(f, ans)) continue;
     if (!fieldRequiredOnForm(f, opts)) continue;
     const v = ans[f.key] ?? "";
     if (!v.trim()) out.push(f.label);

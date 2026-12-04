@@ -43,6 +43,7 @@ import { EditParentForm } from "./_edit-form";
 import { ParentIdentityForm } from "./_identity-form";
 import { ResetPasswordButton } from "./_reset-password";
 import { SeparateFamilyCodeButton } from "./_separate-code";
+import { ChangeFamilyCodeForm } from "./_change-code";
 import { FamilyFiche, type FicheGuardian, type FicheStudent } from "./_fiche";
 
 const STATUS_KEY: Record<string, string> = {
@@ -857,14 +858,24 @@ export default async function ParentDetailPage({
                   <ResetPasswordButton parentId={parent.id} />
                 </CardBody>
               </Card>
-              {fam && fam.guardians.length > 1 ? (
+              {fam && (fam.guardians.length > 1 || user.role === "SCHOOL_ADMIN") ? (
                 <Card>
                   <CardHeader
                     title={t("familyCodeCardTitle")}
-                    description={t("familyCodeCardHint", { code: fam.code })}
+                    description={
+                      fam.guardians.length > 1
+                        ? t("familyCodeCardHint", { code: fam.code })
+                        : t("changeCodeHint", { code: fam.code })
+                    }
                   />
-                  <CardBody>
-                    <SeparateFamilyCodeButton parentId={parent.id} code={fam.code} />
+                  <CardBody className="space-y-4">
+                    {/* Renaming the code: school admins only, like regrouping. */}
+                    {user.role === "SCHOOL_ADMIN" ? (
+                      <ChangeFamilyCodeForm parentId={parent.id} code={fam.code} />
+                    ) : null}
+                    {fam.guardians.length > 1 ? (
+                      <SeparateFamilyCodeButton parentId={parent.id} code={fam.code} />
+                    ) : null}
                   </CardBody>
                 </Card>
               ) : null}

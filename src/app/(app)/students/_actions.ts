@@ -8,6 +8,7 @@ import { requireModuleAccess } from "@/lib/permissions";
 import { runWithTenant } from "@/lib/tenant-context";
 import { restartSignupCountdownFor } from "@/lib/signup-retention";
 import { parseStudentCreateConfig } from "@/lib/student-create-config";
+import { CLASS_FIELD_KEY } from "@/lib/class-field";
 
 const STATUSES = ["PROSPECT", "ENROLLED", "WITHDRAWN", "GRADUATED"] as const;
 const GENDERS = ["MALE", "FEMALE", "OTHER"] as const;
@@ -48,7 +49,7 @@ const studentSchema = z.object({
 type StudentInput = z.input<typeof studentSchema>;
 
 export type StudentFormState = {
-  errors?: Partial<Record<keyof StudentInput, string>>;
+  errors?: Partial<Record<keyof StudentInput | "classId", string>>;
   formError?: string;
 };
 
@@ -116,18 +117,41 @@ export async function createStudent(
   const nat2 = String(formData.get("nationality2") ?? "").trim();
   if (nat2) customAnswers["nationality2"] = nat2;
 
+  // Class picker: the pupil is placed in a class of the ACTIVE year at creation
+  // (a real Enrollment), which is what makes them show up in the Élèves list.
+  const classId = String(formData.get("classId") ?? "").trim();
+  if (!classId && cfg.builtin.classId === "required") {
+    return { errors: { classId: "required" } };
+  }
+
   let newId: string | undefined;
+  let classError = false;
   await runWithTenant({ tenantId, slug: null }, async () => {
+    let placement: { classId: string; academicYearId: string } | null = null;
+    if (classId) {
+      const klass = await db.class.findFirst({
+        where: { id: classId, academicYear: { isActive: true } },
+        select: { id: true, academicYearId: true },
+      });
+      if (!klass) {
+        classError = true;
+        return;
+      }
+      placement = { classId: klass.id, academicYearId: klass.academicYearId };
+    }
     const created = await db.student.create({
       data: {
         tenantId,
         ...parsed.data,
         ...(Object.keys(customAnswers).length > 0 ? { customAnswers } : {}),
+        // Same write as the student: both exist or neither does.
+        ...(placement ? { enrollments: { create: { tenantId, ...placement } } } : {}),
       },
       select: { id: true },
     });
     newId = created.id;
   });
+  if (classError) return { errors: { classId: "invalid" } };
 
   revalidatePath("/students");
   redirect(`/students/${newId}`);
@@ -234,13 +258,56 @@ export async function saveStudentFicheFields(
       st.customAnswers && typeof st.customAnswers === "object"
         ? { ...(st.customAnswers as Record<string, unknown>) }
         : {};
-    for (const [k, v] of Object.entries(values)) answers[k] = (v ?? "").trim();
+    // "Classe" is not a free answer: it carries a class id and moves the pupil
+    // to that class of the active year (or out of it when emptied).
+    const { [CLASS_FIELD_KEY]: classValue, ...plain } = values;
+    for (const [k, v] of Object.entries(plain)) answers[k] = (v ?? "").trim();
+
+    let classChanged = false;
+    if (classValue !== undefined) {
+      const wanted = classValue.trim();
+      const activeYear = await db.academicYear.findFirst({
+        where: { isActive: true },
+        select: { id: true },
+      });
+      if (activeYear) {
+        const current = await db.enrollment.findFirst({
+          where: { studentId, academicYearId: activeYear.id },
+          select: { classId: true },
+        });
+        if (wanted) {
+          const klass = await db.class.findFirst({
+            where: { id: wanted, academicYearId: activeYear.id },
+            select: { id: true, name: true },
+          });
+          if (!klass) return { ok: false, error: "class-not-found" };
+          if (current?.classId !== klass.id) {
+            await db.enrollment.upsert({
+              where: { studentId_academicYearId: { studentId, academicYearId: activeYear.id } },
+              update: { classId: klass.id },
+              create: { tenantId, studentId, classId: klass.id, academicYearId: activeYear.id },
+            });
+            classChanged = true;
+          }
+          // Keep the flat copy that exports and reports read in step.
+          answers[CLASS_FIELD_KEY] = klass.name;
+        } else if (current) {
+          await db.enrollment.deleteMany({
+            where: { studentId, academicYearId: activeYear.id },
+          });
+          delete answers[CLASS_FIELD_KEY];
+          classChanged = true;
+        }
+      }
+    }
+
     await db.student.update({
       where: { id: studentId },
       data: { customAnswers: answers },
     });
     revalidatePath(`/students/${studentId}`);
     revalidatePath("/admin/parents", "layout");
+    if (classChanged) revalidatePath("/students");
     return { ok: true };
   });
 }

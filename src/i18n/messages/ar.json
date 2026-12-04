@@ -532,7 +532,10 @@
     "fieldInternalNotes": "ملاحظات (للمسؤول فقط)",
     "fieldInternalNotesHint": "ملاحظات داخلية لا تظهر للأهل.",
     "searchOutsideYear": "{count, plural, one {تلميذ آخر مطابق} two {تلميذان آخران مطابقان} few {# تلاميذ آخرين مطابقين} many {# تلميذاً آخر مطابقاً} other {# تلميذ آخر مطابق}} خارج السنة {year}: بلا تسجيل في صف في تلك السنة.",
-    "searchOutsideYearAction": "عرض كل السنوات"
+    "searchOutsideYearAction": "عرض كل السنوات",
+    "fieldClass": "الصف",
+    "fieldClassHint": "صفوف العام {year}. من دون صف لا يظهر التلميذ في قائمة التلاميذ، ويمكن اختياره لاحقاً من تبويب «Scolarité» في ملفه.",
+    "fieldClassError": "اختر صفاً من العام الدراسي الحالي."
   },
   "classes": {
     "filterAll": "كل المستويات",

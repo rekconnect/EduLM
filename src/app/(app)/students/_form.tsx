@@ -39,6 +39,8 @@ export function StudentForm({
   initial,
   submitLabel,
   config,
+  classes,
+  classYear,
 }: {
   action: (state: StudentFormState, formData: FormData) => Promise<StudentFormState>;
   initial?: StudentValues;
@@ -47,6 +49,10 @@ export function StudentForm({
    *  required state, their label override and order, plus any custom fields.
    *  Omitted (edit form) ⇒ everything visible, default labels, default order. */
   config?: StudentCreateConfig;
+  /** Classes of the active school year. Only the "Add a student" page passes
+   *  them: without it (edit form) the class picker is not shown. */
+  classes?: Array<{ id: string; name: string }>;
+  classYear?: string;
 }) {
   const t = useTranslations("students");
   const tAdm = useTranslations("admissions");
@@ -59,6 +65,7 @@ export function StudentForm({
 
   const mode = (k: StudentAllCreateKey): "required" | "optional" | "hidden" => {
     if (isStudentRequiredKey(k)) return "required";
+    if (k === "classId" && !classes) return "hidden";
     return config?.builtin[k] ?? "optional";
   };
   const show = (k: StudentAllCreateKey) => mode(k) !== "hidden";
@@ -102,6 +109,27 @@ export function StudentForm({
             <option value="ENROLLED">{t("statusEnrolled")}</option>
             <option value="WITHDRAWN">{t("statusWithdrawn")}</option>
             <option value="GRADUATED">{t("statusGraduated")}</option>
+          </Select>
+        </Field>
+      );
+    }
+    if (k === "classId") {
+      return (
+        <Field
+          key={k}
+          label={label}
+          htmlFor="classId"
+          required={req(k)}
+          hint={t("fieldClassHint", { year: classYear ?? "" })}
+          error={errorFor(k) ? t("fieldClassError") : undefined}
+        >
+          <Select id="classId" name="classId" defaultValue="" required={req(k)}>
+            <option value="">—</option>
+            {(classes ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
           </Select>
         </Field>
       );

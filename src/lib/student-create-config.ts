@@ -17,6 +17,7 @@ import { parseBuiltinMeta, type BuiltinFieldMeta } from "./parent-create-config"
 
 /** Standard student fields the admin can hide or relax to optional. */
 export const STUDENT_CREATE_BUILTIN_KEYS = [
+  "classId",
   "dob",
   "gender",
   "nationality",
@@ -72,6 +73,8 @@ export function studentCreateDefaultLabel(
       return t("fieldLastName");
     case "status":
       return t("fieldStatus");
+    case "classId":
+      return t("fieldClass");
     case "dob":
       return t("fieldDob");
     case "gender":
@@ -117,6 +120,7 @@ export type StudentCreateConfig = {
 /** Defaults: the common identity fields optional, the rest hidden. */
 export const DEFAULT_STUDENT_CREATE_CONFIG: StudentCreateConfig = {
   builtin: {
+    classId: "optional",
     dob: "optional",
     gender: "optional",
     nationality: "optional",

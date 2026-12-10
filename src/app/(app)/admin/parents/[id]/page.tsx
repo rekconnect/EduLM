@@ -20,7 +20,9 @@ import { PageHeader } from "@/components/shell/page-header";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { db } from "@/lib/db";
-import { requireModuleAccess } from "@/lib/permissions";
+import { hasModule, requireModuleAccess } from "@/lib/permissions";
+import { isPlaceholderEmail, realEmailOrEmpty } from "@/lib/placeholder-email";
+import { relationKey } from "@/lib/family-new-child";
 import { runWithTenant } from "@/lib/tenant-context";
 import { cn } from "@/lib/utils";
 import { splitLegacyName } from "@/lib/names";
@@ -135,14 +137,15 @@ export default async function ParentDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string; mode?: string }>;
+  searchParams: Promise<{ tab?: string; mode?: string; created?: string }>;
 }) {
   const { id } = await params;
-  const { tab, mode } = await searchParams;
+  const { tab, mode, created } = await searchParams;
   const currentTab = parseTab(tab);
   const isEditMode = mode === "edit";
 
-  const { user } = await requireModuleAccess("eleves", "read");
+  const { user, access } = await requireModuleAccess("eleves", "read");
+  const canWrite = hasModule(access, "eleves", "write");
   const tenantId = user.tenantId;
   if (!tenantId) return null;
 
@@ -438,7 +441,9 @@ export default async function ParentDetailPage({
           : "Responsable",
         firstName: gg.user.firstName ?? splitLegacyName(gg.user.name).firstName,
         lastName: gg.user.lastName ?? splitLegacyName(gg.user.name).lastName,
-        email: gg.user.email,
+        // A parent recorded without an e-mail shows none (and saving the
+        // block leaves the stand-in address untouched).
+        email: realEmailOrEmpty(gg.user.email),
         phone: gg.phone,
         nationality1: gg.nationality1,
         nationality2: gg.nationality2,
@@ -952,11 +957,13 @@ export default async function ParentDetailPage({
     return (
       <main className="mx-auto max-w-5xl space-y-6 px-6 py-10">
         <PageHeader
-          title={parent.name ?? parent.email}
+          title={parent.name ?? (isPlaceholderEmail(parent.email) ? t("noEmail") : parent.email)}
           description={
             fam?.code
-              ? `${parent.email} · Code famille ${fam.code}`
-              : parent.email
+              ? `${isPlaceholderEmail(parent.email) ? t("noEmail") : parent.email} · Code famille ${fam.code}`
+              : isPlaceholderEmail(parent.email)
+                ? t("noEmail")
+                : parent.email
           }
           action={
             <div className="flex items-center gap-2">
@@ -990,8 +997,35 @@ export default async function ParentDetailPage({
           </span>
         </div>
 
+        {created === "family" && fam?.code ? (
+          <div
+            role="status"
+            className="rounded-lg border border-[color:var(--color-success-soft)] bg-[color:var(--color-success-soft)] px-4 py-3 text-sm text-[color:var(--color-success-soft-fg)]"
+          >
+            {t("familyCreatedNotice", { code: fam.code })}
+          </div>
+        ) : null}
+
         {/* Family fiche — père | mère parallel columns + enfants + historique */}
         <FamilyFiche
+          actions={
+            canWrite && fam
+              ? {
+                  addParentHref: `/admin/parents/new?familyId=${fam.id}&from=${id}&relation=${
+                    ficheGuardians.some((g) => relationKey(g.relation) === "mere") ? "pere" : "mere"
+                  }`,
+                  addParentLabel:
+                    ficheGuardians.length === 1 && relationKey(ficheGuardians[0]!.relation) === "pere"
+                      ? t("addMother")
+                      : ficheGuardians.length === 1 && relationKey(ficheGuardians[0]!.relation) === "mere"
+                        ? t("addFather")
+                        : t("addParentToFamily"),
+                  addChildHref: `/students/new?familyId=${fam.id}&from=${id}`,
+                  addChildLabel: t("addChildToFamily"),
+                  emptyParentHint: ficheGuardians.length < 2 ? t("addParentHint") : null,
+                }
+              : undefined
+          }
           parentConfig={parentFieldsConfig}
           studentConfig={studentFieldsConfig}
           guardians={ficheGuardians}

@@ -15,6 +15,7 @@ import {
   readKidCode,
   withKidCode,
 } from "@/lib/student-code";
+import { relationKey, type FamilyParentRow } from "@/lib/family-new-child";
 
 /**
  * Assign a Dars-style child code (familyCode + 1-based sibling index) into the
@@ -399,6 +400,196 @@ export async function placeGuardianWithStudent(
       removedCode: oldFamilyId ? parentCode : null,
     };
   });
+}
+
+export type JoinFamilyResult =
+  | {
+      ok: true;
+      code: string;
+      /** The parent's former code, removed because it held nothing else. */
+      removedCode: string | null;
+      /** Children of the family the parent was linked to. */
+      linkedChildren: number;
+    }
+  | { ok: false; reason: "not-found" | KeptReason };
+
+/**
+ * Put a parent under a family code from the family file ("Ajouter la mère",
+ * "Rattacher un parent existant"), and link them to the children of that code
+ * that have no parent of the same relation yet — the mother of a family whose
+ * children only have their father. A child that already has a mother keeps
+ * her: a second wife joining the code is not every child's mother.
+ *
+ * Refused, exactly as when linking a parent to a child, when moving the parent
+ * would lose or misfile something (see `KeptReason`): their own code holds
+ * other people or an address, they have a child under another code, or a
+ * dossier in progress. Their former code, left empty, is removed.
+ */
+export async function joinGuardianToFamily(
+  guardianId: string,
+  familyId: string,
+): Promise<JoinFamilyResult> {
+  const u = unscopedDb();
+  const [guardian, family] = await Promise.all([
+    u.guardian.findUnique({
+      where: { id: guardianId },
+      select: {
+        tenantId: true,
+        userId: true,
+        relation: true,
+        familyId: true,
+        family: { select: { code: true } },
+      },
+    }),
+    u.family.findUnique({
+      where: { id: familyId },
+      select: { tenantId: true, code: true },
+    }),
+  ]);
+  if (!guardian || !family || guardian.tenantId !== family.tenantId) {
+    return { ok: false, reason: "not-found" };
+  }
+
+  if (guardian.familyId !== familyId) {
+    const otherLinks = await u.studentGuardian.findMany({
+      where: { guardianId },
+      select: { student: { select: { familyId: true } } },
+    });
+    if (
+      otherLinks.some(
+        (l) => l.student.familyId !== null && l.student.familyId !== familyId,
+      )
+    ) {
+      return { ok: false, reason: "children-elsewhere" };
+    }
+    const openDossiers = await u.application.count({
+      where: {
+        submittedByUserId: guardian.userId,
+        status: { in: [...OPEN_DOSSIER_STATUSES] },
+      },
+    });
+    if (openDossiers > 0) return { ok: false, reason: "open-dossier" };
+  }
+
+  const oldFamilyId = guardian.familyId !== familyId ? guardian.familyId : null;
+  return u.$transaction(
+    async (tx): Promise<JoinFamilyResult> => {
+      // The target first, then the code being left (same order as a rename):
+      // nobody renames or empties them while the parent moves.
+      await tx.$queryRaw`SELECT "id" FROM "Family" WHERE "id" = ${familyId} FOR SHARE`;
+      if (oldFamilyId) {
+        await tx.$queryRaw`SELECT "id" FROM "Family" WHERE "id" = ${oldFamilyId} FOR UPDATE`;
+        const old = await tx.family.findUnique({
+          where: { id: oldFamilyId },
+          include: { _count: { select: { guardians: true, students: true } } },
+        });
+        if (old) {
+          if (old._count.students > 0 || old._count.guardians > 1) {
+            return { ok: false, reason: "shared-code" };
+          }
+          if (HOUSEHOLD_COLUMNS.some((k) => old[k] != null)) {
+            return { ok: false, reason: "household-data" };
+          }
+        }
+      }
+      if (guardian.familyId !== familyId) {
+        const moved = await tx.guardian.updateMany({
+          where: { id: guardianId, familyId: guardian.familyId },
+          data: { familyId },
+        });
+        if (moved.count !== 1) {
+          throw new Error("joinGuardianToFamily: the parent moved meanwhile — rolled back");
+        }
+      }
+      if (oldFamilyId) {
+        await tx.family.deleteMany({ where: { id: oldFamilyId } });
+      }
+
+      // Children of the code with no parent of this relation yet.
+      let linkedChildren = 0;
+      const ownRelation = relationKey(guardian.relation);
+      if (ownRelation) {
+        const kids = await tx.student.findMany({
+          where: { familyId },
+          select: {
+            id: true,
+            guardianLinks: {
+              select: { guardianId: true, guardian: { select: { relation: true } } },
+            },
+          },
+        });
+        for (const k of kids) {
+          if (k.guardianLinks.some((l) => l.guardianId === guardianId)) continue;
+          if (k.guardianLinks.some((l) => relationKey(l.guardian.relation) === ownRelation)) {
+            continue;
+          }
+          await tx.studentGuardian.create({
+            data: {
+              studentId: k.id,
+              guardianId,
+              // A child with no parent at all gets this one as its principal,
+              // as when a parent is created from the child's page.
+              isPrimary: k.guardianLinks.length === 0,
+            },
+          });
+          linkedChildren++;
+        }
+      }
+      return {
+        ok: true,
+        code: family.code,
+        removedCode: oldFamilyId ? (guardian.family?.code ?? null) : null,
+        linkedChildren,
+      };
+    },
+    { timeout: 20_000, maxWait: 5_000 },
+  );
+}
+
+export type FamilyParentForChild = FamilyParentRow & {
+  firstName: string | null;
+  lastName: string | null;
+  name: string | null;
+};
+
+/**
+ * The parents under a family code, with what `planNewChildParents` needs.
+ * The caller has already checked the family belongs to its school.
+ */
+export async function loadFamilyParentRows(
+  familyId: string,
+): Promise<FamilyParentForChild[]> {
+  const guardians = await unscopedDb().guardian.findMany({
+    where: { familyId },
+    select: {
+      id: true,
+      userId: true,
+      relation: true,
+      user: {
+        select: {
+          createdAt: true,
+          customAnswers: true,
+          firstName: true,
+          lastName: true,
+          name: true,
+        },
+      },
+      _count: {
+        select: { childLinks: { where: { isPrimary: true, student: { familyId } } } },
+      },
+    },
+  });
+  return guardians.map((g) => ({
+    guardianId: g.id,
+    userId: g.userId,
+    relation: g.relation,
+    createdAt: g.user.createdAt,
+    customAnswers: g.user.customAnswers,
+    principalOf: g._count.childLinks,
+    firstName: g.user.firstName,
+    lastName: g.user.lastName,
+    name: g.user.name,
+  }));
 }
 
 /**

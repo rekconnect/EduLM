@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Prisma, UserStatus } from "@prisma/client";
-import { Plus, Users } from "lucide-react";
+import { Plus, Users, UsersRound } from "lucide-react";
 import { PageHeader } from "@/components/shell/page-header";
 import { LinkButton } from "@/components/ui/button";
 import { Table, THead, TR, TH, TD } from "@/components/ui/table";
@@ -16,7 +16,8 @@ import {
   BulkSelectionProvider,
 } from "@/components/bulk-selection";
 import { db } from "@/lib/db";
-import { requireModuleAccess } from "@/lib/permissions";
+import { hasModule, requireModuleAccess } from "@/lib/permissions";
+import { isPlaceholderEmail } from "@/lib/placeholder-email";
 import { runWithTenant } from "@/lib/tenant-context";
 import { cn } from "@/lib/utils";
 import { displayName } from "@/lib/names";
@@ -125,7 +126,8 @@ export default async function ParentsListPage({
     page: pageParam,
   } = await searchParams;
   const currentView: View = parseView(view);
-  const { user } = await requireModuleAccess("eleves", "read");
+  const { user, access } = await requireModuleAccess("eleves", "read");
+  const canWrite = hasModule(access, "eleves", "write");
   const tenantId = user.tenantId;
   if (!tenantId) return null;
 
@@ -391,10 +393,23 @@ export default async function ParentsListPage({
             title={t("title")}
             description={t("lead")}
             action={
-              <LinkButton href="/admin/parents/new" size="sm" className="gap-1.5">
-                <Plus className="size-4" aria-hidden />
-                {t("createCta")}
-              </LinkButton>
+              canWrite ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <LinkButton
+                    href="/admin/parents/new?family=1"
+                    size="sm"
+                    variant="secondary"
+                    className="gap-1.5"
+                  >
+                    <UsersRound className="size-4" aria-hidden />
+                    {t("createFamilyCta")}
+                  </LinkButton>
+                  <LinkButton href="/admin/parents/new" size="sm" className="gap-1.5">
+                    <Plus className="size-4" aria-hidden />
+                    {t("createCta")}
+                  </LinkButton>
+                </div>
+              ) : undefined
             }
           />
 
@@ -518,8 +533,17 @@ export default async function ParentsListPage({
                         ? t("emptyDeleted")
                         : t("empty")}
               </p>
-              {!query && !statusFilter && currentView === "active" ? (
-                <div className="mt-5">
+              {canWrite && !query && !statusFilter && currentView === "active" ? (
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  <LinkButton
+                    href="/admin/parents/new?family=1"
+                    size="sm"
+                    variant="secondary"
+                    className="gap-1.5"
+                  >
+                    <UsersRound className="size-4" aria-hidden />
+                    {t("createFamilyCta")}
+                  </LinkButton>
                   <LinkButton href="/admin/parents/new" size="sm" className="gap-1.5">
                     <Plus className="size-4" aria-hidden />
                     {t("createCta")}
@@ -693,7 +717,7 @@ export default async function ParentsListPage({
                       </TD>
                       <TD className="text-[color:var(--color-foreground-muted)]">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span>{p.email}</span>
+                          <span>{isPlaceholderEmail(p.email) ? t("noEmail") : p.email}</span>
                           {isPendingView && p.emailVerified === null ? (
                             <UnverifiedEmailBadge
                               label={t("emailUnverified")}

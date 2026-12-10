@@ -9,6 +9,8 @@ import { runWithTenant } from "@/lib/tenant-context";
 import { restartSignupCountdownFor } from "@/lib/signup-retention";
 import { parseStudentCreateConfig } from "@/lib/student-create-config";
 import { CLASS_FIELD_KEY } from "@/lib/class-field";
+import { assignKidCode, loadFamilyParentRows } from "@/lib/family";
+import { planNewChildParents } from "@/lib/family-new-child";
 
 const STATUSES = ["PROSPECT", "ENROLLED", "WITHDRAWN", "GRADUATED"] as const;
 const GENDERS = ["MALE", "FEMALE", "OTHER"] as const;
@@ -120,16 +122,43 @@ export async function createStudent(
   const nat3 = String(formData.get("nationality3") ?? "").trim();
   if (nat3) customAnswers["nationalite3"] = nat3;
 
+  // "Ajouter un enfant" from a family file: the child goes under that family
+  // code, enrolled in a class, linked to the ticked parents of the family.
+  const familyId = String(formData.get("familyId") ?? "").trim();
+  const returnToUserId = String(formData.get("from") ?? "").trim();
+  const tickedParents = new Set(
+    formData.getAll("parentId").map((v) => String(v).trim()).filter(Boolean),
+  );
+
   // Class picker: the pupil is placed in a class of the ACTIVE year at creation
   // (a real Enrollment), which is what makes them show up in the Élèves list.
   const classId = String(formData.get("classId") ?? "").trim();
-  if (!classId && cfg.builtin.classId === "required") {
+  if (!classId && (cfg.builtin.classId === "required" || familyId)) {
     return { errors: { classId: "required" } };
   }
 
   let newId: string | undefined;
   let classError = false;
+  let familyMissing = false;
+  let redirectTo = "";
   await runWithTenant({ tenantId, slug: null }, async () => {
+    // Tenant-scoped: a family of another school is not found.
+    const family = familyId
+      ? await db.family.findUnique({ where: { id: familyId }, select: { id: true } })
+      : null;
+    if (familyId && !family) {
+      familyMissing = true;
+      return;
+    }
+    // Who the child is linked to: the parent principal (the code carrier,
+    // decided here, never by the form) and the ticked parents of THIS family.
+    const familyParents = family ? await loadFamilyParentRows(family.id) : [];
+    const { principalId } = planNewChildParents(familyParents);
+    const links = family
+      ? familyParents
+          .filter((r) => r.guardianId === principalId || tickedParents.has(r.guardianId))
+          .map((r) => ({ guardianId: r.guardianId, isPrimary: r.guardianId === principalId }))
+      : [];
     let placement: { classId: string; academicYearId: string } | null = null;
     if (classId) {
       const klass = await db.class.findFirst({
@@ -146,17 +175,40 @@ export async function createStudent(
       data: {
         tenantId,
         ...parsed.data,
+        // From a family file the child is enrolled (the class is required).
+        ...(family ? { status: "ENROLLED" as const, familyId: family.id } : {}),
         ...(Object.keys(customAnswers).length > 0 ? { customAnswers } : {}),
         // Same write as the student: both exist or neither does.
         ...(placement ? { enrollments: { create: { tenantId, ...placement } } } : {}),
+        ...(links.length > 0 ? { guardianLinks: { create: links } } : {}),
       },
       select: { id: true },
     });
     newId = created.id;
+    if (family) {
+      const back =
+        familyParents.find((r) => r.userId === returnToUserId)?.userId ??
+        familyParents.find((r) => r.guardianId === principalId)?.userId;
+      redirectTo = back ? `/admin/parents/${back}` : "";
+    }
   });
+  if (familyMissing) return { formError: "no-family" };
   if (classError) return { errors: { classId: "invalid" } };
 
+  // Its child code: family code + next sibling number (6001, 6002…).
+  if (familyId && newId) {
+    try {
+      await assignKidCode(newId);
+    } catch (err) {
+      console.error("[createStudent] child code failed", err);
+    }
+  }
+
   revalidatePath("/students");
+  if (redirectTo) {
+    revalidatePath(redirectTo);
+    redirect(redirectTo);
+  }
   redirect(`/students/${newId}`);
 }
 

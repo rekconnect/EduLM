@@ -9,15 +9,59 @@ import {
   loadParentCreateConfig,
 } from "@/app/(app)/settings/_actions";
 import { DEFAULT_PARENT_CREATE_CONFIG } from "@/lib/parent-create-config";
+import { RESPONSABLE_RELATIONS } from "@/app/(app)/parent/inscriptions/[id]/edit/_section-responsable-lebanese";
+import { joinName } from "@/lib/names";
 import { CreateParentForm } from "./_form";
+import { AttachExistingParent } from "./_attach-existing";
 
 export default async function NewParentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ studentId?: string }>;
+  searchParams: Promise<{
+    studentId?: string;
+    /** "1": "Créer une famille" — this parent carries a new family code. */
+    family?: string;
+    /** Family file being completed: the new parent joins that code. */
+    familyId?: string;
+    /** Relation proposed when completing a family (mere by default). */
+    relation?: string;
+    /** Parent of that family whose file to come back to. */
+    from?: string;
+  }>;
 }) {
   const { user } = await requireModuleAccess("eleves", "write");
-  const { studentId } = await searchParams;
+  const { studentId, family, familyId, relation, from } = await searchParams;
+  // Completing a family from its file: tenant-scoped lookup, so a family of
+  // another school shows nothing (the form then falls back to a plain parent).
+  const joinFamily =
+    familyId && user.tenantId
+      ? await runWithTenant({ tenantId: user.tenantId, slug: null }, async () => {
+          const found = await db.family.findUnique({
+            where: { id: familyId },
+            select: {
+              id: true,
+              code: true,
+              guardians: {
+                select: {
+                  userId: true,
+                  relation: true,
+                  user: { select: { firstName: true, lastName: true, name: true } },
+                },
+              },
+            },
+          });
+          return found;
+        })
+      : null;
+  const joinBack =
+    joinFamily?.guardians.find((g) => g.userId === from)?.userId ??
+    joinFamily?.guardians[0]?.userId ??
+    null;
+  const joinRelation =
+    relation && (RESPONSABLE_RELATIONS as readonly string[]).includes(relation)
+      ? relation
+      : "mere";
+  const createFamilyMode = !joinFamily && family === "1";
   // Reached from a child's page: the new parent will be linked to that child
   // and recorded under its family code. Tenant-scoped lookup, so an id from
   // another school shows nothing and links nothing.
@@ -64,11 +108,67 @@ export default async function NewParentPage({
   }
 
   return (
-    <main className="mx-auto max-w-2xl px-6 py-10">
-      <PageHeader title={t("newTitle")} />
+    <main className="mx-auto max-w-2xl space-y-6 px-6 py-10">
+      <PageHeader
+        title={
+          joinFamily
+            ? t("joinFamilyTitle", { code: joinFamily.code })
+            : createFamilyMode
+              ? t("newFamilyTitle")
+              : t("newTitle")
+        }
+      />
+      {joinFamily && joinBack ? (
+        <Card>
+          <CardBody className="space-y-2">
+            <h2 className="text-sm font-semibold text-[color:var(--color-foreground)]">
+              {t("attachTitle")}
+            </h2>
+            <p className="text-sm text-[color:var(--color-foreground-muted)]">
+              {t("attachLead", { code: joinFamily.code })}
+            </p>
+            <AttachExistingParent
+              familyId={joinFamily.id}
+              familyCode={joinFamily.code}
+              relation={joinRelation}
+              from={joinBack}
+            />
+          </CardBody>
+        </Card>
+      ) : null}
       <Card>
         <CardBody>
+          {joinFamily ? (
+            <h2 className="mb-4 text-sm font-semibold text-[color:var(--color-foreground)]">
+              {t("joinFamilyNewAccount")}
+            </h2>
+          ) : null}
           <CreateParentForm
+            family={
+              joinFamily && joinBack
+                ? {
+                    mode: "join",
+                    familyId: joinFamily.id,
+                    from: joinBack,
+                    defaultRelation: joinRelation,
+                    note: t("joinFamilyNote", {
+                      code: joinFamily.code,
+                      parents:
+                        joinFamily.guardians
+                          .map(
+                            (g) =>
+                              joinName(g.user.firstName ?? "", g.user.lastName ?? "") ||
+                              g.user.name ||
+                              "",
+                          )
+                          .filter(Boolean)
+                          .join(", ") || "—",
+                    }),
+                  }
+                : createFamilyMode
+                  ? { mode: "create", note: t("newFamilyNote") }
+                  : undefined
+            }
             linkStudent={
               linkStudent
                 ? {

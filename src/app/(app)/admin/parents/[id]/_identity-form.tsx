@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Field, FormRow } from "@/components/ui/field";
 import { NATIONALITIES_FR } from "@/lib/lookups";
 import { useEditTab } from "@/components/fiche/edit-tabs";
-import { lebaneseFirst } from "@/lib/lebanese-nationality";
+import { isLebaneseNationality, lebaneseFirst } from "@/lib/lebanese-nationality";
 import type { ParentIdentityFormState } from "../_actions";
 
 type IdentityValues = {
@@ -24,8 +24,17 @@ type IdentityValues = {
  * "Nationalité libanaise : oui" puts the Lebanese nationality in Nationalité 1
  * (shown locked); another nationality held there moves to Nationalité 2.
  */
-const withLebaneseRule = (v: IdentityValues): IdentityValues =>
-  v.isLebanese === true ? { ...v, ...lebaneseFirst(v.nationality1, v.nationality2) } : v;
+const withLebaneseRule = (v: IdentityValues): IdentityValues => {
+  if (v.isLebanese !== true) return v;
+  // Two other nationalities already: left as they are, the form asks to
+  // clear one (see `nationalityConflict`).
+  const nats = lebaneseFirst(v.nationality1, v.nationality2);
+  return nats ? { ...v, ...nats } : v;
+};
+
+/** Lebanese, yet both nationality slots hold another nationality. */
+const nationalityConflict = (v: IdentityValues) =>
+  v.isLebanese === true && lebaneseFirst(v.nationality1, v.nationality2) === null;
 
 /** The passport only counts (and is only stored) for a Lebanese responsable. */
 const passportOf = (v: IdentityValues) =>
@@ -49,6 +58,7 @@ function NationalitySelect({
   stored,
   onChange,
   disabled,
+  excludeLebanese,
 }: {
   id: string;
   value: string;
@@ -56,11 +66,16 @@ function NationalitySelect({
   stored: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  /** Nationalité 2 of a Lebanese responsable: Lebanese is already in 1. */
+  excludeLebanese?: boolean;
 }) {
-  const unlisted =
-    stored && !(NATIONALITIES_FR as readonly string[]).includes(stored)
-      ? stored
-      : null;
+  const listed = (n: string) => (NATIONALITIES_FR as readonly string[]).includes(n);
+  // Offered when the list lacks them: the saved value, and the current one
+  // (a value the Lebanese rule just moved here from Nationalité 1).
+  const unlisted = [...new Set([stored, value])].filter((n) => n && !listed(n));
+  const options = NATIONALITIES_FR.filter(
+    (n) => !excludeLebanese || !isLebaneseNationality(n) || n === value,
+  );
   return (
     <Select
       id={id}
@@ -69,8 +84,12 @@ function NationalitySelect({
       disabled={disabled}
     >
       <option value="">—</option>
-      {unlisted ? <option value={unlisted}>{unlisted}</option> : null}
-      {NATIONALITIES_FR.map((n) => (
+      {unlisted.map((n) => (
+        <option key={`unlisted-${n}`} value={n}>
+          {n}
+        </option>
+      ))}
+      {options.map((n) => (
         <option key={n} value={n}>
           {n}
         </option>
@@ -116,6 +135,26 @@ export function ParentIdentityForm({
   const set = (patch: Partial<IdentityValues>) =>
     setValues((prev) => withLebaneseRule({ ...prev, ...patch }));
 
+  // The nationalities as they were before "Oui" rearranged them, so that
+  // going back to "Non" restores them instead of keeping "Libanaise" in 1.
+  const beforeOui = useRef<{ nationality1: string; nationality2: string } | null>(null);
+  const chooseLebanese = (yes: boolean) => {
+    if (yes) {
+      if (values.isLebanese !== true) {
+        beforeOui.current = {
+          nationality1: values.nationality1,
+          nationality2: values.nationality2,
+        };
+      }
+      set({ isLebanese: true });
+    } else {
+      const restore = values.isLebanese === true ? beforeOui.current : null;
+      beforeOui.current = null;
+      set({ isLebanese: false, passportLebanese: "", ...(restore ?? {}) });
+    }
+  };
+  const conflict = nationalityConflict(values);
+
   const dirty = !sameIdentity(values, saved);
   useEffect(() => {
     if (dirty) markDirty();
@@ -128,6 +167,7 @@ export function ParentIdentityForm({
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (pending) return;
+    if (conflict) return;
     const sent: IdentityValues = withLebaneseRule({
       ...values,
       passportLebanese: passportOf(values),
@@ -171,7 +211,7 @@ export function ParentIdentityForm({
                   type="radio"
                   name="isLebanese"
                   checked={values.isLebanese === true}
-                  onChange={() => set({ isLebanese: true })}
+                  onChange={() => chooseLebanese(true)}
                 />
                 Oui
               </label>
@@ -180,7 +220,7 @@ export function ParentIdentityForm({
                   type="radio"
                   name="isLebanese"
                   checked={values.isLebanese === false}
-                  onChange={() => set({ isLebanese: false, passportLebanese: "" })}
+                  onChange={() => chooseLebanese(false)}
                 />
                 Non
               </label>
@@ -214,7 +254,7 @@ export function ParentIdentityForm({
               value={values.nationality1}
               stored={saved.nationality1}
               onChange={(v) => set({ nationality1: v })}
-              disabled={values.isLebanese === true}
+              disabled={values.isLebanese === true && !conflict}
             />
           </Field>
           <Field label="Nationalité 2" htmlFor="nationality2">
@@ -223,9 +263,17 @@ export function ParentIdentityForm({
               value={values.nationality2}
               stored={saved.nationality2}
               onChange={(v) => set({ nationality2: v })}
+              excludeLebanese={values.isLebanese === true}
             />
           </Field>
         </FormRow>
+        {conflict ? (
+          <p className="text-sm text-[color:var(--color-danger)]" role="alert">
+            Nationalité libanaise = oui : la nationalité 1 devient « Libanaise ». Ce parent
+            a déjà deux autres nationalités ({values.nationality1}, {values.nationality2}) :
+            videz l&apos;une des deux pour enregistrer.
+          </p>
+        ) : null}
 
         <label className="inline-flex items-center gap-2 text-sm">
           <input
@@ -249,7 +297,7 @@ export function ParentIdentityForm({
       ) : null}
 
       <div className="flex justify-end">
-        <Button type="submit" disabled={pending} className="gap-2">
+        <Button type="submit" disabled={pending || conflict} className="gap-2">
           {pending ? (
             <Loader2 className="size-4 animate-spin" aria-hidden />
           ) : null}

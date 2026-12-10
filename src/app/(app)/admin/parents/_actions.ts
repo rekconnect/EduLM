@@ -122,6 +122,8 @@ export async function updateParentIdentity(
           nationality1: parsed.data.nationality1 ?? "",
           nationality2: parsed.data.nationality2 ?? "",
         };
+  // Lebanese plus two other nationalities do not fit: refused, never dropped.
+  if (!nats) return { formError: "nationality-conflict" };
 
   let notFound = false;
   await runWithTenant({ tenantId, slug: null }, async () => {

@@ -23,6 +23,13 @@ import { parseFlags, resolveTenant } from "./lib/tenant.js";
 
 const prisma = new PrismaClient();
 const CONFIRM = process.argv.includes("--confirm");
+// SUPERSEDED 2026-12-10: the registre trio now lives in Info Arabe under the
+// sub-title "معلومات خاصة" (parent-fields-2026-12.ts --arabic-sections). Writing
+// with this script would move it back to Info générale.
+if (CONFIRM) {
+  console.error("Script remplacé (2026-12-10) : il remettrait le registre dans Info générale. Écriture refusée.");
+  process.exit(1);
+}
 
 type Cat = { id: string; name: string; order?: number; active?: boolean };
 type Field = {

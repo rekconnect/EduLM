@@ -10,6 +10,11 @@
  *                         disableIf = situation_famille is "Parents réunis".
  *                         Run only AFTER the code that knows disableIf is
  *                         deployed (older code drops unknown rule keys).
+ *   --arabic-sections     (2026-12-10) Move numero/lieu/caza_registre from
+ *                         Info générale into Info Arabe and split Info Arabe
+ *                         into two sub-titles: "معلومات خاصة" (names + registre)
+ *                         and "عنوان" (Arabic address). Run only AFTER the
+ *                         code that knows `subheading` is deployed.
  *   --hide-decede         Deactivate the parent field "decede" (active=false;
  *                         the stored answers are kept, reversible in Settings).
  *   --backfill-situation  For families where a parent has decede=yes and no
@@ -111,6 +116,57 @@ async function main() {
     }
   }
 
+  if (has("--arabic-sections")) {
+    // Info Arabe in two sub-titled groups; the registre trio moves in from
+    // Info générale. Never into "Adresse" (that one is copied to every parent).
+    const arabe = parentCfg.categories.find((c) => c.id === "cat_info_arabe");
+    if (!arabe) throw new Error("catégorie cat_info_arabe introuvable");
+    const PERSO = "معلومات خاصة";
+    const ADRESSE = "عنوان";
+    const layout: Array<[string, string | undefined]> = [
+      ["prenom_ar", PERSO],
+      ["nom_ar", PERSO],
+      ["nom_pere_ar", PERSO],
+      ["caza_registre", PERSO],
+      ["numero_registre", PERSO],
+      ["lieu_registre", PERSO],
+      ["adresse_rue_ar", ADRESSE],
+      ["adresse_immeuble_ar", ADRESSE],
+      ["adresse_village_ar", ADRESSE],
+      ["adresse_qaza_ar", ADRESSE],
+      ["adresse_place_ar", ADRESSE], // inactive today; stays inactive
+    ];
+    let moved = 0;
+    let touched = 0;
+    layout.forEach(([key, sub], i) => {
+      const f = parentCfg.fields.find((x) => keyOf(x) === key);
+      if (!f) {
+        if (key !== "adresse_place_ar") throw new Error(`champ ${key} introuvable`);
+        return;
+      }
+      if (f.categoryId !== arabe.id) moved++;
+      if (f.categoryId !== arabe.id || f.order !== i || f.subheading !== sub) touched++;
+      f.categoryId = arabe.id;
+      f.order = i;
+      if (sub) f.subheading = sub;
+      else delete f.subheading;
+    });
+    // Anything else already in Info Arabe goes after, keeping its order.
+    const listed = new Set(layout.map(([k]) => k));
+    const rest = parentCfg.fields
+      .filter((f) => f.categoryId === arabe.id && !listed.has(keyOf(f)))
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    rest.forEach((f, j) => {
+      if (f.order !== layout.length + j) touched++;
+      f.order = layout.length + j;
+    });
+    if (touched === 0) log.push("info arabe: déjà en deux sous-titres");
+    else {
+      parentDirty = true;
+      log.push(`info arabe: ${moved} champ(s) registre déplacé(s) depuis Info générale, ${touched} champ(s) mis à jour, ${rest.length} autre(s) placé(s) après`);
+    }
+  }
+
   if (has("--hide-decede")) {
     const f = parentCfg.fields.find((x) => keyOf(x) === "decede");
     if (!f) log.push("decede: absent");
@@ -201,7 +257,7 @@ async function main() {
     for (const w of studentWrites) {
       await tx.student.update({ where: { id: w.id }, data: { customAnswers: w.customAnswers as Prisma.InputJsonValue } });
     }
-  }, { timeout: 60_000 });
+  }, { timeout: 300_000, maxWait: 20_000 });
   console.log("✓ Écrit.");
 }
 main()

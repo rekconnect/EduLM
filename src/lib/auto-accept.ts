@@ -139,6 +139,7 @@ export async function autoAcceptRenewalIfEnabled(
         parentAnswers: app.parentAnswers,
         submittedByUserId: app.submittedByUserId,
         submitterEmail: app.submittedBy.email,
+        submitterRelation: app.submitterRelation,
         contacts: app.contacts,
         childPlaceOfBirthAr: app.childPlaceOfBirthAr,
         childCivil: {

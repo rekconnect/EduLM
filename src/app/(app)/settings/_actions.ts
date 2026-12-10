@@ -585,6 +585,8 @@ const fieldSchema = z.object({
   key: z.string().trim().min(1).max(80),
   label: z.string().trim().min(1).max(200),
   hint: z.string().trim().max(300).optional(),
+  // Sub-title inside the category; empty = none.
+  subheading: z.string().trim().max(120).optional(),
   type: z.enum(FIELD_TYPES),
   required: z.boolean(),
   // Up to 2000 — real lists run large (305 professions, ~195 countries, and a

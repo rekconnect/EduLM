@@ -1298,6 +1298,40 @@ function FieldRow({
               maxLength={300}
             />
           </Field>
+          <Field
+            label={t("fieldsConfig.subheading")}
+            htmlFor={`subheading-${field.id}`}
+            hint={t("fieldsConfig.subheadingHint")}
+          >
+            <Input
+              id={`subheading-${field.id}`}
+              dir="auto"
+              list={`subheadings-${field.id}`}
+              value={field.subheading ?? ""}
+              onChange={(e) =>
+                onUpdate({ subheading: e.target.value || undefined })
+              }
+              placeholder={t("fieldsConfig.subheadingPlaceholder")}
+              maxLength={120}
+            />
+            {/* Sub-titles already used in this category, so the fields of one
+                group get exactly the same text (a different spelling starts
+                a new group). */}
+            <datalist id={`subheadings-${field.id}`}>
+              {[
+                ...new Set(
+                  referenceable
+                    .filter(
+                      (rf) =>
+                        rf.categoryId === field.categoryId && rf.subheading,
+                    )
+                    .map((rf) => rf.subheading as string),
+                ),
+              ].map((sh) => (
+                <option key={sh} value={sh} />
+              ))}
+            </datalist>
+          </Field>
 
           <Field
             label={t("fieldsConfig.showIfField")}

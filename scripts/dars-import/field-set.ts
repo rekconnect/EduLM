@@ -28,6 +28,8 @@ export type SeedField = {
   category: string;
   /** For niveau_for_establishment: the key of the source establishment field. */
   optionsSourceKey?: string;
+  /** Sub-title inside the category (see FieldDef.subheading). */
+  subheading?: string;
   userBoundTo?: "firstName" | "lastName" | "name" | "email";
   guardianBoundTo?:
     | "phone"
@@ -96,11 +98,7 @@ export const PARENT_FIELDS: SeedField[] = [
   // families. Lives on the parent section (shows per père / mère).
   { key: "actuel", label: "Actuel(le)", type: "yes_no", category: "Info générale" },
   { key: "ancien_eleve", label: "Ancien(ne) élève", type: "yes_no", category: "Info générale" },
-  // Civil-registry trio shown together in Info générale (mirrors the Dars
-  // parent screen "Registre No. X · Lieu Y"), bilingual labels.
-  { key: "numero_registre", label: "N° registre (رقم القيد)", type: "short_text", category: "Info générale" },
-  { key: "lieu_registre", label: "Lieu du registre (مكان القيد)", type: "short_text", category: "Info générale" },
-  { key: "caza_registre", label: "Caza du registre (قضاء القيد)", type: "short_text", category: "Info générale" },
+  // (Civil-registry trio: in Info Arabe under "معلومات خاصة" since 2026-12-10.)
   { key: "nationalite1", label: "Nationalité 1", type: "select", category: "Info générale", guardianBoundTo: "nationality1", codeType: "NAT" },
   { key: "nationalite2", label: "Nationalité 2", type: "select", category: "Info générale", guardianBoundTo: "nationality2", codeType: "NAT" },
   { key: "communaute", label: "Communauté", type: "select", category: "Info générale", codeType: "REL" },
@@ -134,15 +132,19 @@ export const PARENT_FIELDS: SeedField[] = [
   { key: "adresse_remarque", label: "Remarque", type: "long_text", category: "Adresse" },
 
   // ── Info Arabe ──
-  { key: "nom_ar", label: "الشهرة (Nom AR)", type: "short_text", category: "Info Arabe" },
-  { key: "prenom_ar", label: "الاسم (Prénom AR)", type: "short_text", category: "Info Arabe" },
-  { key: "nom_pere_ar", label: "اسم الأب (Nom du père AR)", type: "short_text", category: "Info Arabe" },
-  // (lieu_registre / caza_registre moved to Info générale — see above.)
-  { key: "adresse_rue_ar", label: "الشارع (Rue AR)", type: "short_text", category: "Info Arabe" },
-  { key: "adresse_immeuble_ar", label: "المبنى (Immeuble AR)", type: "short_text", category: "Info Arabe" },
-  { key: "adresse_place_ar", label: "تفاصيل (Place AR)", type: "short_text", category: "Info Arabe" },
-  { key: "adresse_village_ar", label: "البلدة (Village AR)", type: "short_text", category: "Info Arabe" },
-  { key: "adresse_qaza_ar", label: "القضاء (Qaza AR)", type: "short_text", category: "Info Arabe" },
+  // Two sub-titles (2026-12-10). Kept per parent: NOT the household
+  // "Adresse" category, which is copied to every guardian of the family.
+  { key: "prenom_ar", label: "الاسم (Prénom AR)", type: "short_text", category: "Info Arabe", subheading: "معلومات خاصة" },
+  { key: "nom_ar", label: "الشهرة (Nom AR)", type: "short_text", category: "Info Arabe", subheading: "معلومات خاصة" },
+  { key: "nom_pere_ar", label: "اسم الأب (Nom du père AR)", type: "short_text", category: "Info Arabe", subheading: "معلومات خاصة" },
+  { key: "caza_registre", label: "Caza du registre (قضاء القيد)", type: "short_text", category: "Info Arabe", subheading: "معلومات خاصة" },
+  { key: "numero_registre", label: "N° registre (رقم القيد)", type: "short_text", category: "Info Arabe", subheading: "معلومات خاصة" },
+  { key: "lieu_registre", label: "Lieu du registre (مكان القيد)", type: "short_text", category: "Info Arabe", subheading: "معلومات خاصة" },
+  { key: "adresse_rue_ar", label: "الشارع (Rue AR)", type: "short_text", category: "Info Arabe", subheading: "عنوان" },
+  { key: "adresse_immeuble_ar", label: "المبنى (Immeuble AR)", type: "short_text", category: "Info Arabe", subheading: "عنوان" },
+  { key: "adresse_village_ar", label: "البلدة (Village AR)", type: "short_text", category: "Info Arabe", subheading: "عنوان" },
+  { key: "adresse_qaza_ar", label: "القضاء (Qaza AR)", type: "short_text", category: "Info Arabe", subheading: "عنوان" },
+  { key: "adresse_place_ar", label: "تفاصيل (Place AR)", type: "short_text", category: "Info Arabe", subheading: "عنوان" },
 ];
 
 export const STUDENT_CATEGORIES = [

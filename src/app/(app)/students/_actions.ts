@@ -11,6 +11,12 @@ import { parseStudentCreateConfig } from "@/lib/student-create-config";
 import { CLASS_FIELD_KEY } from "@/lib/class-field";
 import { assignKidCode, loadFamilyParentRows } from "@/lib/family";
 import { planNewChildParents } from "@/lib/family-new-child";
+import {
+  PROVENANCE_SELECT,
+  hasProvenance,
+  isStaffDomainEmail,
+  staffDomainsFor,
+} from "@/lib/staff-identity";
 
 const STATUSES = ["PROSPECT", "ENROLLED", "WITHDRAWN", "GRADUATED"] as const;
 const GENDERS = ["MALE", "FEMALE", "OTHER"] as const;
@@ -140,6 +146,7 @@ export async function createStudent(
   let newId: string | undefined;
   let classError = false;
   let familyMissing = false;
+  let staffLocked = false;
   let redirectTo = "";
   await runWithTenant({ tenantId, slug: null }, async () => {
     // Tenant-scoped: a family of another school is not found.
@@ -154,9 +161,34 @@ export async function createStudent(
     // decided here, never by the form) and the ticked parents of THIS family.
     const familyParents = family ? await loadFamilyParentRows(family.id) : [];
     const { principalId } = planNewChildParents(familyParents);
+    // A child link vouches for an account (staff-hat provenance, sign-in
+    // checks). Like linking from a child's page, only a SCHOOL_ADMIN may link
+    // a staff identity or an unproven account on a staff domain.
+    const locked = new Set<string>();
+    if (family && user.role !== "SCHOOL_ADMIN" && familyParents.length > 0) {
+      const domains = await staffDomainsFor(tenantId);
+      const people = await db.user.findMany({
+        where: { id: { in: familyParents.map((r) => r.userId) } },
+        select: { id: true, email: true, staffRole: true, ...PROVENANCE_SELECT },
+      });
+      for (const p of people) {
+        if (
+          p.staffRole != null ||
+          (!hasProvenance(p) && isStaffDomainEmail(p.email, domains))
+        ) {
+          locked.add(p.id);
+        }
+      }
+    }
+    const principalRow = familyParents.find((r) => r.guardianId === principalId);
+    if (principalRow && locked.has(principalRow.userId)) {
+      staffLocked = true;
+      return;
+    }
     const links = family
       ? familyParents
           .filter((r) => r.guardianId === principalId || tickedParents.has(r.guardianId))
+          .filter((r) => !locked.has(r.userId))
           .map((r) => ({ guardianId: r.guardianId, isPrimary: r.guardianId === principalId }))
       : [];
     let placement: { classId: string; academicYearId: string } | null = null;
@@ -193,6 +225,7 @@ export async function createStudent(
     }
   });
   if (familyMissing) return { formError: "no-family" };
+  if (staffLocked) return { formError: "staff-locked" };
   if (classError) return { errors: { classId: "invalid" } };
 
   // Its child code: family code + next sibling number (6001, 6002…).

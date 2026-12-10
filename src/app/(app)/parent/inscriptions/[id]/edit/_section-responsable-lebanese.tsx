@@ -13,27 +13,12 @@ import { useField } from "@/components/dossier/tenant-config-context";
 import { EditableField } from "@/components/dossier/preview-edit-mode-context";
 import { saveResponsableIdentity } from "../../_actions";
 
-/**
- * Options for "Relation avec l'enfant" — stable English-ish keys so
- * admin queries don't break when locale labels change. Labels come
- * from i18n.
- */
-export const RESPONSABLE_RELATIONS = [
-  "pere",
-  "mere",
-  "beau_pere",
-  "belle_mere",
-  "grand_pere",
-  "grand_mere",
-  "frere",
-  "soeur",
-  "oncle",
-  "tante",
-  "cousin",
-  "tuteur",
-  "non_defini",
-] as const;
-export type ResponsableRelation = (typeof RESPONSABLE_RELATIONS)[number];
+// The list lives in a plain module so server pages can read it too.
+export {
+  RESPONSABLE_RELATIONS,
+  type ResponsableRelation,
+} from "@/lib/responsable-relations";
+import { RESPONSABLE_RELATIONS } from "@/lib/responsable-relations";
 
 /**
  * "Identité du responsable" card on the Responsables tab. Mirrors the

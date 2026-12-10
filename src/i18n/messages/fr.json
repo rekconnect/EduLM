@@ -548,7 +548,8 @@
     "familyParentsLegend": "Parents de l'enfant",
     "familyParentPrincipal": "parent principal, porte le code",
     "familyChildNote": "L'enfant sera inscrit sous le code famille {code} et recevra son code enfant automatiquement.",
-    "familyChildTitle": "Ajouter un enfant à la famille {code}"
+    "familyChildTitle": "Ajouter un enfant à la famille {code}",
+    "familyNoClasses": "Aucune classe n'existe pour l'année active : créez d'abord les classes (ou activez l'année) pour pouvoir inscrire un enfant depuis la fiche famille."
   },
   "classes": {
     "title": "Classes",
@@ -1733,7 +1734,7 @@
     "newFamilyTitle": "Créer une famille",
     "newFamilyNote": "Ce parent porte le code famille (responsable financier) : un nouveau code est créé pour lui. Ensuite, la fiche famille s'ouvre pour ajouter l'autre parent et les enfants.",
     "joinFamilyTitle": "Ajouter un parent à la famille {code}",
-    "joinFamilyNote": "Ce parent sera ajouté à la famille {code} ({parents}) et lié aux enfants de ce code qui n'ont pas encore de parent de cette relation.",
+    "joinFamilyNote": "Ce parent sera ajouté à la famille {code} ({parents}). Un père ou une mère est aussi lié(e) aux enfants actuels de ce code qui n'ont pas encore de parent de cette relation.",
     "joinFamilyNewAccount": "Nouveau parent",
     "attachTitle": "Ce parent a déjà un compte ?",
     "attachLead": "Recherchez-le et rattachez-le à la famille {code}. Son ancien code est supprimé s'il ne contenait que lui.",
@@ -1761,7 +1762,8 @@
     "addFather": "Ajouter le père",
     "addParentToFamily": "Ajouter un parent",
     "addParentHint": "Un seul parent dans cette famille pour l'instant.",
-    "addChildToFamily": "Ajouter un enfant"
+    "addChildToFamily": "Ajouter un enfant",
+    "noEmailEditHint": "Ce parent n'a pas d'e-mail. Laissez vide pour le garder ainsi, ou saisissez une adresse."
   },
   "common": {
     "selectDate": "Sélectionner une date",

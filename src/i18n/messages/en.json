@@ -548,7 +548,8 @@
     "familyParentsLegend": "The child's parents",
     "familyParentPrincipal": "main parent, carries the code",
     "familyChildNote": "The child will be enrolled under family code {code} and get their child code automatically.",
-    "familyChildTitle": "Add a child to family {code}"
+    "familyChildTitle": "Add a child to family {code}",
+    "familyNoClasses": "There is no class in the active year: create the classes (or activate the year) first to enrol a child from the family file."
   },
   "classes": {
     "filterAll": "All levels",
@@ -1733,7 +1734,7 @@
     "newFamilyTitle": "Create a family",
     "newFamilyNote": "This parent carries the family code (financially responsible): a new code is created for them. The family file then opens so you can add the other parent and the children.",
     "joinFamilyTitle": "Add a parent to family {code}",
-    "joinFamilyNote": "This parent will be added to family {code} ({parents}) and linked to the children of this code who don't have a parent of this relation yet.",
+    "joinFamilyNote": "This parent will be added to family {code} ({parents}). A father or a mother is also linked to this code's current children who don't have a parent of that relation yet.",
     "joinFamilyNewAccount": "New parent",
     "attachTitle": "Does this parent already have an account?",
     "attachLead": "Search for them and attach them to family {code}. Their former code is removed if it held only them.",
@@ -1761,7 +1762,8 @@
     "addFather": "Add the father",
     "addParentToFamily": "Add a parent",
     "addParentHint": "Only one parent in this family for now.",
-    "addChildToFamily": "Add a child"
+    "addChildToFamily": "Add a child",
+    "noEmailEditHint": "This parent has no e-mail. Leave empty to keep it that way, or enter an address."
   },
   "common": {
     "selectDate": "Select a date",

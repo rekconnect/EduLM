@@ -33,7 +33,8 @@ import { hardDeleteParentAccounts } from "@/lib/parent-hard-delete";
 import { restartSignupCountdownFor } from "@/lib/signup-retention";
 import { joinName } from "@/lib/names";
 import { unscopedDb } from "@/lib/db";
-import { makePlaceholderEmail } from "@/lib/placeholder-email";
+import { isPlaceholderEmail, makePlaceholderEmail } from "@/lib/placeholder-email";
+import { isResponsableRelation } from "@/lib/responsable-relations";
 
 const LOCALES = ["fr", "en", "ar"] as const;
 
@@ -518,10 +519,13 @@ export async function updateParent(
   const tenantId = user.tenantId;
   if (!tenantId) return { formError: "no-tenant" };
 
+  // Left empty for a parent recorded without an e-mail: the stand-in address
+  // is kept (checked below). Validated as a placeholder meanwhile.
+  const emailTyped = String(formData.get("email") ?? "").toLowerCase().trim();
   const parsed = updateSchema.safeParse({
     firstName: String(formData.get("firstName") ?? ""),
     lastName: String(formData.get("lastName") ?? ""),
-    email: String(formData.get("email") ?? "").toLowerCase().trim(),
+    email: emailTyped || "keep@sans-email.invalid",
     relation: String(formData.get("relation") ?? "") || undefined,
     locale: String(formData.get("locale") ?? "fr"),
   });
@@ -535,6 +539,7 @@ export async function updateParent(
   let conflict = false;
   let notParent = false;
   let staffDomain = false;
+  let emailMissing = false;
   let previousEmail: string | null = null;
   await runWithTenant({ tenantId, slug: null }, async () => {
     // Guard: only PARENT accounts — an admin must not edit a peer admin by id
@@ -550,6 +555,14 @@ export async function updateParent(
     if (!parent) {
       notParent = true;
       return;
+    }
+    if (emailTyped === "") {
+      // Only a parent who has no real e-mail may stay without one.
+      if (!isPlaceholderEmail(parent.email)) {
+        emailMissing = true;
+        return;
+      }
+      parsed.data.email = parent.email;
     }
     // A school staff address on a parent record is an admin-only decision
     // (it is the trust anchor for the double profil).
@@ -606,6 +619,7 @@ export async function updateParent(
   });
 
   if (notParent) return { formError: "not-found" };
+  if (emailMissing) return { errors: { email: "required" } };
   if (staffDomain) return { errors: { email: "staffDomain" } };
   if (conflict) return { errors: { email: "exists" } };
   if (previousEmail && previousEmail !== parsed.data.email) {
@@ -1386,19 +1400,37 @@ export async function attachParentToFamily(
     if (!target || !family) return { ok: false, error: "not-found" } as const;
     // An account that never had a parent record gets one; a parent with no
     // relation recorded takes the one the admin is adding (père / mère).
-    const rel = relation.trim().slice(0, 40) || null;
+    const rel = isResponsableRelation(relation) ? relation : null;
     let guardianId = target.guardianProfile?.id;
+    // What this action wrote before the join, undone if the join is refused:
+    // a refusal changes nothing.
+    let createdGuardian = false;
+    let setRelation = false;
     if (!guardianId) {
       const g = await db.guardian.create({
         data: { tenantId, userId: target.id, relation: rel },
         select: { id: true },
       });
       guardianId = g.id;
+      createdGuardian = true;
     } else if (!target.guardianProfile?.relation && rel) {
       await db.guardian.update({ where: { id: guardianId }, data: { relation: rel } });
+      setRelation = true;
     }
-    const joined = await joinGuardianToFamily(guardianId, family.id);
-    if (!joined.ok) return { ok: false, error: joined.reason } as const;
+    const joined = await joinGuardianToFamily(guardianId, family.id).catch(
+      (err: unknown) => {
+        console.error("[attachParentToFamily] join failed", err);
+        return { ok: false, reason: "not-found" } as const;
+      },
+    );
+    if (!joined.ok) {
+      if (createdGuardian) {
+        await db.guardian.deleteMany({ where: { id: guardianId, familyId: null } });
+      } else if (setRelation) {
+        await db.guardian.update({ where: { id: guardianId }, data: { relation: null } });
+      }
+      return { ok: false, error: joined.reason } as const;
+    }
     await inheritHouseholdAnswers(target.id, joined.code);
     console.info("[attachParentToFamily]", {
       tenantId,

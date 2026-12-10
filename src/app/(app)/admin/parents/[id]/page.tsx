@@ -406,6 +406,8 @@ export default async function ParentDetailPage({
     }
 
     const fam = parent.guardianProfile?.family ?? null;
+    // A parent recorded without an e-mail: say so instead of the stand-in.
+    const shownEmail = isPlaceholderEmail(parent.email) ? t("noEmail") : parent.email;
     const childLinks = parent.guardianProfile?.childLinks ?? [];
 
     // ── Shape the family fiche (père | mère columns + kids) ──
@@ -796,7 +798,9 @@ export default async function ParentDetailPage({
                       parent.firstName ?? splitLegacyName(parent.name).firstName,
                     lastName:
                       parent.lastName ?? splitLegacyName(parent.name).lastName,
-                    email: parent.email,
+                    // Empty for a parent recorded without an e-mail: the
+                    // stand-in address is kept until a real one is typed.
+                    email: realEmailOrEmpty(parent.email),
                     relation: g?.relation ?? "",
                     locale: parent.locale ?? "fr",
                   }}
@@ -912,11 +916,9 @@ export default async function ParentDetailPage({
       return (
         <main className="mx-auto max-w-5xl space-y-6 px-6 py-10">
           <PageHeader
-            title={parent.name ?? parent.email}
+            title={parent.name ?? shownEmail}
             description={
-              fam?.code
-                ? t("familyCodeLine", { email: parent.email, code: fam.code })
-                : parent.email
+              fam?.code ? t("familyCodeLine", { email: shownEmail, code: fam.code }) : shownEmail
             }
             action={
               <Link
@@ -957,13 +959,9 @@ export default async function ParentDetailPage({
     return (
       <main className="mx-auto max-w-5xl space-y-6 px-6 py-10">
         <PageHeader
-          title={parent.name ?? (isPlaceholderEmail(parent.email) ? t("noEmail") : parent.email)}
+          title={parent.name ?? shownEmail}
           description={
-            fam?.code
-              ? `${isPlaceholderEmail(parent.email) ? t("noEmail") : parent.email} · Code famille ${fam.code}`
-              : isPlaceholderEmail(parent.email)
-                ? t("noEmail")
-                : parent.email
+            fam?.code ? t("familyCodeLine", { email: shownEmail, code: fam.code }) : shownEmail
           }
           action={
             <div className="flex items-center gap-2">
@@ -1009,7 +1007,8 @@ export default async function ParentDetailPage({
         {/* Family fiche — père | mère parallel columns + enfants + historique */}
         <FamilyFiche
           actions={
-            canWrite && fam
+            // A staff identity's file is read-only for non-admins: no adding.
+            canWrite && fam && !staffLocked
               ? {
                   addParentHref: `/admin/parents/new?familyId=${fam.id}&from=${id}&relation=${
                     ficheGuardians.some((g) => relationKey(g.relation) === "mere") ? "pere" : "mere"

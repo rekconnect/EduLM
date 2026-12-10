@@ -290,10 +290,10 @@ export const INSCRIPTION_FIELDS_REGISTRY = {
       en: "Lebanese passport / ID number",
       ar: "رقم جواز السفر أو بطاقة الهوية اللبنانية",
     },
-    defaultRequired: true,
-    conditionalRequired: true,
+    // Never mandatory for a responsable (Raed, 2026-12-10).
+    defaultRequired: false,
     conditionallyVisible: true,
-    note: "Visible et obligatoire uniquement si « Nationalité libanaise » = Oui.",
+    note: "Visible uniquement si « Nationalité libanaise » = Oui ; facultatif.",
   },
   "responsables.identity.nationality1": {
     tab: "responsables",

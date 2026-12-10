@@ -168,7 +168,7 @@ export function ResponsableLebaneseSection({
                   fPassportLebanese?.label ?? t("responsable.passportLebanese")
                 }
                 htmlFor="submitterPassportLebanese"
-                required={fPassportLebanese?.required ?? true}
+                required={fPassportLebanese?.required ?? false}
               >
                 <Input
                   id="submitterPassportLebanese"

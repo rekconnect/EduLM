@@ -35,6 +35,7 @@ import { joinName } from "@/lib/names";
 import { unscopedDb } from "@/lib/db";
 import { isPlaceholderEmail, makePlaceholderEmail } from "@/lib/placeholder-email";
 import { isResponsableRelation } from "@/lib/responsable-relations";
+import { lebaneseFirst } from "@/lib/lebanese-nationality";
 
 const LOCALES = ["fr", "en", "ar"] as const;
 
@@ -112,6 +113,15 @@ export async function updateParentIdentity(
   // leave stale values from when the radio was "Oui".
   const persistedPassport =
     lebaneseValue === true ? parsed.data.passportLebanese || null : null;
+  // Lebanese = Nationalité 1 is the Lebanese one (the form shows it locked);
+  // enforced here too, whatever was sent. Another nationality moves to 2.
+  const nats =
+    lebaneseValue === true
+      ? lebaneseFirst(parsed.data.nationality1 ?? "", parsed.data.nationality2 ?? "")
+      : {
+          nationality1: parsed.data.nationality1 ?? "",
+          nationality2: parsed.data.nationality2 ?? "",
+        };
 
   let notFound = false;
   await runWithTenant({ tenantId, slug: null }, async () => {
@@ -133,8 +143,8 @@ export async function updateParentIdentity(
       update: {
         isLebanese: lebaneseValue,
         passportLebanese: persistedPassport,
-        nationality1: parsed.data.nationality1 || null,
-        nationality2: parsed.data.nationality2 || null,
+        nationality1: nats.nationality1 || null,
+        nationality2: nats.nationality2 || null,
         monoParental: monoValue,
       },
       create: {
@@ -142,8 +152,8 @@ export async function updateParentIdentity(
         userId: parentId,
         isLebanese: lebaneseValue,
         passportLebanese: persistedPassport,
-        nationality1: parsed.data.nationality1 || null,
-        nationality2: parsed.data.nationality2 || null,
+        nationality1: nats.nationality1 || null,
+        nationality2: nats.nationality2 || null,
         monoParental: monoValue,
       },
     });
@@ -157,8 +167,8 @@ export async function updateParentIdentity(
       data: {
         submitterIsLebanese: lebaneseValue,
         submitterPassportLebanese: persistedPassport,
-        submitterNationality: parsed.data.nationality1 || null,
-        submitterNationality2: parsed.data.nationality2 || null,
+        submitterNationality: nats.nationality1 || null,
+        submitterNationality2: nats.nationality2 || null,
         monoParental: monoValue,
       },
     });

@@ -9,6 +9,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Field, FormRow } from "@/components/ui/field";
 import { NATIONALITIES_FR } from "@/lib/lookups";
 import { useEditTab } from "@/components/fiche/edit-tabs";
+import { lebaneseFirst } from "@/lib/lebanese-nationality";
 import type { ParentIdentityFormState } from "../_actions";
 
 type IdentityValues = {
@@ -18,6 +19,13 @@ type IdentityValues = {
   nationality2: string;
   monoParental: boolean;
 };
+
+/**
+ * "Nationalité libanaise : oui" puts the Lebanese nationality in Nationalité 1
+ * (shown locked); another nationality held there moves to Nationalité 2.
+ */
+const withLebaneseRule = (v: IdentityValues): IdentityValues =>
+  v.isLebanese === true ? { ...v, ...lebaneseFirst(v.nationality1, v.nationality2) } : v;
 
 /** The passport only counts (and is only stored) for a Lebanese responsable. */
 const passportOf = (v: IdentityValues) =>
@@ -40,19 +48,26 @@ function NationalitySelect({
   value,
   stored,
   onChange,
+  disabled,
 }: {
   id: string;
   value: string;
   /** The saved value: stays on offer after another one is picked. */
   stored: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
 }) {
   const unlisted =
     stored && !(NATIONALITIES_FR as readonly string[]).includes(stored)
       ? stored
       : null;
   return (
-    <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+    <Select
+      id={id}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={disabled}
+    >
       <option value="">—</option>
       {unlisted ? <option value={unlisted}>{unlisted}</option> : null}
       {NATIONALITIES_FR.map((n) => (
@@ -89,14 +104,17 @@ export function ParentIdentityForm({
 }) {
   const t = useTranslations("parents");
   const { markDirty, markClean } = useEditTab();
-  // `saved` is what the server holds; `values` is what the form shows.
-  const [saved, setSaved] = useState<IdentityValues>(initial);
-  const [values, setValues] = useState<IdentityValues>(initial);
+  // `saved` is what the server holds; `values` is what the form shows. A
+  // Lebanese responsable is shown with the rule applied (Lebanese first), on
+  // both sides so opening the tab does not count as a change; the next save
+  // stores it.
+  const [saved, setSaved] = useState<IdentityValues>(() => withLebaneseRule(initial));
+  const [values, setValues] = useState<IdentityValues>(() => withLebaneseRule(initial));
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const set = (patch: Partial<IdentityValues>) =>
-    setValues((prev) => ({ ...prev, ...patch }));
+    setValues((prev) => withLebaneseRule({ ...prev, ...patch }));
 
   const dirty = !sameIdentity(values, saved);
   useEffect(() => {
@@ -110,7 +128,10 @@ export function ParentIdentityForm({
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (pending) return;
-    const sent: IdentityValues = { ...values, passportLebanese: passportOf(values) };
+    const sent: IdentityValues = withLebaneseRule({
+      ...values,
+      passportLebanese: passportOf(values),
+    });
     const fd = new FormData();
     fd.set(
       "isLebanese",
@@ -169,7 +190,6 @@ export function ParentIdentityForm({
             <Field
               label="N° passeport ou carte d'identité libanaise"
               htmlFor="passportLebanese"
-              required
             >
               <Input
                 id="passportLebanese"
@@ -184,12 +204,17 @@ export function ParentIdentityForm({
         </FormRow>
 
         <FormRow>
-          <Field label="Nationalité 1" htmlFor="nationality1">
+          <Field
+            label="Nationalité 1"
+            htmlFor="nationality1"
+            hint={values.isLebanese === true ? "Libanaise : nationalité libanaise = oui." : undefined}
+          >
             <NationalitySelect
               id="nationality1"
               value={values.nationality1}
               stored={saved.nationality1}
               onChange={(v) => set({ nationality1: v })}
+              disabled={values.isLebanese === true}
             />
           </Field>
           <Field label="Nationalité 2" htmlFor="nationality2">

@@ -5,7 +5,7 @@ import { Table, THead, TR, TH, TD } from "@/components/ui/table";
 import { ReportHeader, StatTiles, BarList, toRows } from "../_ui";
 import { ExportCsvButton } from "../_export";
 
-const PLACEHOLDER_DOMAIN = "@import.lyceemontaigne.local";
+import { PLACEHOLDER_EMAIL_FILTERS } from "@/lib/placeholder-email";
 
 const STATUS_LABELS: Record<string, string> = {
   ACTIVE: "Actifs",
@@ -50,7 +50,7 @@ export default async function FamillesReport() {
         }),
         db.user.count({ where: { role: "PARENT" } }),
         db.user.count({
-          where: { role: "PARENT", email: { endsWith: PLACEHOLDER_DOMAIN } },
+          where: { role: "PARENT", OR: PLACEHOLDER_EMAIL_FILTERS },
         }),
       ]);
 

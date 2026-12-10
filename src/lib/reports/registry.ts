@@ -36,7 +36,7 @@ export type ReportDef = {
   run: (opts: ReportRunOpts) => Promise<ResolvedReport>;
 };
 
-const PLACEHOLDER_DOMAIN = "@import.lyceemontaigne.local";
+import { realEmailOrEmpty } from "@/lib/placeholder-email";
 
 // ───────────────────────── helpers ─────────────────────────
 
@@ -45,8 +45,7 @@ function str(v: unknown): string {
 }
 
 function realEmail(email: string | null | undefined): string {
-  if (!email) return "";
-  return email.endsWith(PLACEHOLDER_DOMAIN) ? "" : email;
+  return realEmailOrEmpty(email);
 }
 
 function fullName(

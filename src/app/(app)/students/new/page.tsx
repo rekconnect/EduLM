@@ -6,8 +6,23 @@ import { withModuleSession } from "@/lib/permissions";
 import { loadStudentCreateConfig } from "../../settings/_actions";
 import { createStudent } from "../_actions";
 import { StudentForm } from "../_form";
+import { loadFamilyParentRows } from "@/lib/family";
+import { planNewChildParents } from "@/lib/family-new-child";
+import { joinName, splitLegacyName } from "@/lib/names";
 
-export default async function NewStudentPage() {
+const RELATION_LABELS_FR: Record<string, string> = {
+  pere: "Père",
+  mere: "Mère",
+  tuteur: "Tuteur",
+};
+
+export default async function NewStudentPage({
+  searchParams,
+}: {
+  /** `familyId` (+ `from`): "Ajouter un enfant" from a family file. */
+  searchParams: Promise<{ familyId?: string; from?: string }>;
+}) {
+  const { familyId, from } = await searchParams;
   return withModuleSession("eleves", "write", async () => {
     const t = await getTranslations("students");
     const tCommon = await getTranslations("common");
@@ -26,9 +41,54 @@ export default async function NewStudentPage() {
         })
       : [];
 
+    // From a family file: tenant-scoped lookup (a family of another school
+    // shows nothing and the page is the plain "Nouvel élève").
+    const family = familyId
+      ? await db.family.findUnique({
+          where: { id: familyId },
+          select: { id: true, code: true },
+        })
+      : null;
+    const familyParents = family ? await loadFamilyParentRows(family.id) : [];
+    const plan = planNewChildParents(familyParents);
+    const nameOf = (r: (typeof familyParents)[number]) => {
+      const legacy = splitLegacyName(r.name);
+      return {
+        first: r.firstName ?? legacy.firstName,
+        last: r.lastName ?? legacy.lastName,
+      };
+    };
+    const principal = familyParents.find((r) => r.guardianId === plan.principalId);
+    const back =
+      familyParents.find((r) => r.userId === from)?.userId ?? principal?.userId ?? null;
+    const familyProp =
+      family && principal && back
+        ? {
+            id: family.id,
+            from: back,
+            note: t("familyChildNote", { code: family.code }),
+            parents: familyParents
+              .map((r) => {
+                const n = nameOf(r);
+                const rel = r.relation
+                  ? (RELATION_LABELS_FR[r.relation.toLowerCase()] ?? r.relation)
+                  : "";
+                return {
+                  guardianId: r.guardianId,
+                  label: [rel, joinName(n.first, n.last)].filter(Boolean).join(" · ") || "—",
+                  principal: r.guardianId === plan.principalId,
+                  checked: plan.preselected.includes(r.guardianId),
+                };
+              })
+              .sort((a, b) => Number(b.principal) - Number(a.principal)),
+          }
+        : undefined;
+
     return (
       <main className="mx-auto max-w-2xl px-6 py-10">
-        <PageHeader title={t("newTitle")} />
+        <PageHeader
+          title={familyProp && family ? t("familyChildTitle", { code: family.code }) : t("newTitle")}
+        />
         <Card>
           <CardBody>
             <StudentForm
@@ -37,6 +97,12 @@ export default async function NewStudentPage() {
               config={config}
               classes={classes}
               classYear={activeYear?.label}
+              family={familyProp}
+              initial={
+                familyProp && principal
+                  ? { lastName: nameOf(principal).last, status: "ENROLLED" }
+                  : undefined
+              }
             />
           </CardBody>
         </Card>

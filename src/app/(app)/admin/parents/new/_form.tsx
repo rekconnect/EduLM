@@ -29,8 +29,26 @@ export function CreateParentForm({
   config,
   labels,
   linkStudent,
+  family,
 }: {
   config: ParentCreateConfig;
+  /**
+   * The family flows of the Parents console:
+   *  - `create`: "Créer une famille" — this parent carries the new family code;
+   *  - `join`: "Ajouter un parent" from a family file — the parent joins it.
+   * In both, the relation is always asked (père by default when creating) and
+   * the e-mail and password may be left empty (a parent without a login).
+   */
+  family?:
+    | { mode: "create"; note: string }
+    | {
+        mode: "join";
+        familyId: string;
+        /** Family file to come back to (a parent of that family). */
+        from: string;
+        defaultRelation: string;
+        note: string;
+      };
   /**
    * Set when the form is opened from a child's page: the new parent is
    * linked to that child and recorded under its family code. `note` says so.
@@ -56,10 +74,17 @@ export function CreateParentForm({
     {},
   );
 
-  const req = (k: ParentCreateBuiltinKey) => config.builtin[k] === "required";
+  // In the family flows the relation decides père / mère: always asked.
+  const req = (k: ParentCreateBuiltinKey) =>
+    config.builtin[k] === "required" || (k === "relation" && !!family);
+  const loginOptional = !!family;
+  const defaultRelation =
+    family?.mode === "join" ? family.defaultRelation : family ? "pere" : "";
+  const cancelHref =
+    family?.mode === "join" ? `/admin/parents/${family.from}` : "/admin/parents";
   // Standard fields, in the admin-configured order, hidden ones dropped.
   const orderedBuiltin = [...PARENT_CREATE_BUILTIN_KEYS]
-    .filter((k) => config.builtin[k] !== "hidden")
+    .filter((k) => config.builtin[k] !== "hidden" || (k === "relation" && !!family))
     .sort(
       (a, b) =>
         (config.builtinMeta?.[a]?.order ?? PARENT_CREATE_BUILTIN_KEYS.indexOf(a)) -
@@ -80,7 +105,12 @@ export function CreateParentForm({
     if (k === "relation") {
       return (
         <Field key={k} label={labelFor(k)} htmlFor="relation" required={req(k)}>
-          <Select id="relation" name="relation" required={req(k)} defaultValue="">
+          <Select
+            id="relation"
+            name="relation"
+            required={req(k)}
+            defaultValue={defaultRelation}
+          >
             <option value="">—</option>
             {RESPONSABLE_RELATIONS.map((r) => (
               <option key={r} value={r}>
@@ -130,25 +160,52 @@ export function CreateParentForm({
           </p>
         </>
       ) : null}
+      {family ? (
+        <>
+          <input type="hidden" name="mode" value={family.mode === "create" ? "family" : "join"} />
+          {family.mode === "join" ? (
+            <>
+              <input type="hidden" name="familyId" value={family.familyId} />
+              <input type="hidden" name="from" value={family.from} />
+            </>
+          ) : null}
+          <p className="rounded-md bg-[color:var(--color-surface-sunken)] px-3 py-2 text-sm text-[color:var(--color-foreground-muted)]">
+            {family.note}
+          </p>
+        </>
+      ) : null}
       {orderedBuiltin.map(renderBuiltin)}
 
       <Field
         label={labels?.email ?? t("fieldEmail")}
         htmlFor="email"
-        required
-        error={state.errors?.email === "exists" ? t("emailExists") : state.errors?.email}
+        required={!loginOptional}
+        hint={loginOptional ? t("fieldEmailOptionalHint") : undefined}
+        error={
+          state.errors?.email === "exists"
+            ? t("emailExists")
+            : state.errors?.email === "neededForLogin"
+              ? t("emailNeededForLogin")
+              : state.errors?.email
+        }
       >
-        <Input id="email" name="email" type="email" required />
+        <Input id="email" name="email" type="email" required={!loginOptional} />
       </Field>
 
       <Field
         label={t("fieldPassword")}
         htmlFor="password"
-        required
-        hint={t("fieldPasswordHint")}
+        required={!loginOptional}
+        hint={loginOptional ? t("fieldPasswordOptionalHint") : t("fieldPasswordHint")}
         error={state.errors?.password}
       >
-        <Input id="password" name="password" type="text" required minLength={8} />
+        <Input
+          id="password"
+          name="password"
+          type="text"
+          required={!loginOptional}
+          minLength={8}
+        />
       </Field>
 
       {sortedFields.length > 0 ? (
@@ -161,13 +218,13 @@ export function CreateParentForm({
 
       {state.formError ? (
         <p className="text-sm text-red-600" role="alert">
-          {state.formError}
+          {state.formError === "no-family" ? t("familyNotFound") : state.formError}
         </p>
       ) : null}
 
       <div className="flex items-center justify-end gap-2 pt-2">
         <a
-          href="/admin/parents"
+          href={cancelHref}
           className="inline-flex items-center rounded-md border border-[color:var(--border)] px-4 py-2 text-sm font-medium transition hover:bg-[color:var(--muted)]"
         >
           {tCommon("cancel")}

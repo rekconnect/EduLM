@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Users, Home, Baby, History } from "lucide-react";
+import { Users, Home, Baby, History, Plus } from "lucide-react";
+import { LinkButton } from "@/components/ui/button";
 import {
   applyInheritedValues,
   HOUSEHOLD_CATEGORY_NAME,
@@ -120,7 +121,20 @@ export function FamilyFiche({
   currentStudents,
   pastStudents,
   otherCodeChildren = [],
+  actions,
 }: {
+  /**
+   * Completing the family from its file (users who may write only): add a
+   * parent under this code, add a child under it.
+   */
+  actions?: {
+    addParentHref: string;
+    addParentLabel: string;
+    addChildHref: string;
+    addChildLabel: string;
+    /** Shown in an empty slot next to a lone parent. */
+    emptyParentHint: string | null;
+  };
   parentConfig: EntityFieldsConfig;
   studentConfig: EntityFieldsConfig;
   guardians: FicheGuardian[];
@@ -193,7 +207,20 @@ export function FamilyFiche({
     <div className="space-y-8">
       {/* ───── Parents — père | mère, parallèle ───── */}
       <section>
-        <SectionTitle icon={Users}>Parents</SectionTitle>
+        <div className="flex items-start justify-between gap-3">
+          <SectionTitle icon={Users}>Parents</SectionTitle>
+          {actions && !actions.emptyParentHint ? (
+            <LinkButton
+              href={actions.addParentHref}
+              size="sm"
+              variant="secondary"
+              className="gap-1.5"
+            >
+              <Plus className="size-3.5" aria-hidden />
+              {actions.addParentLabel}
+            </LinkButton>
+          ) : null}
+        </div>
         <div className="grid items-start gap-4 lg:grid-cols-2">
           {guardians.map((g) => {
             const vals = buildParentValues(g);
@@ -230,6 +257,17 @@ export function FamilyFiche({
               </Panel>
             );
           })}
+          {actions?.emptyParentHint ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-[color:var(--color-border-strong)] p-8 text-center">
+              <p className="max-w-xs text-sm text-[color:var(--color-foreground-muted)]">
+                {actions.emptyParentHint}
+              </p>
+              <LinkButton href={actions.addParentHref} size="sm" className="gap-1.5">
+                <Plus className="size-3.5" aria-hidden />
+                {actions.addParentLabel}
+              </LinkButton>
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -252,7 +290,20 @@ export function FamilyFiche({
 
       {/* ───── Enfants ───── */}
       <section>
-        <SectionTitle icon={Baby}>Enfants</SectionTitle>
+        <div className="flex items-start justify-between gap-3">
+          <SectionTitle icon={Baby}>Enfants</SectionTitle>
+          {actions ? (
+            <LinkButton
+              href={actions.addChildHref}
+              size="sm"
+              variant="secondary"
+              className="gap-1.5"
+            >
+              <Plus className="size-3.5" aria-hidden />
+              {actions.addChildLabel}
+            </LinkButton>
+          ) : null}
+        </div>
         {currentStudents.length === 0 ? (
           <Panel>
             <p className="text-sm text-[color:var(--color-foreground-subtle)]">Aucun enfant inscrit.</p>

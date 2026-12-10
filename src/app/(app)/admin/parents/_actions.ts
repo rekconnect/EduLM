@@ -20,6 +20,7 @@ import {
   OPEN_DOSSIER_STATUSES,
   ensureFamilyForGuardian,
   giveGuardianOwnFamily,
+  joinGuardianToFamily,
   placeGuardianWithStudent,
   planFamilyCodeRename,
   regroupFamily,
@@ -32,6 +33,7 @@ import { hardDeleteParentAccounts } from "@/lib/parent-hard-delete";
 import { restartSignupCountdownFor } from "@/lib/signup-retention";
 import { joinName } from "@/lib/names";
 import { unscopedDb } from "@/lib/db";
+import { makePlaceholderEmail } from "@/lib/placeholder-email";
 
 const LOCALES = ["fr", "en", "ar"] as const;
 
@@ -255,6 +257,24 @@ export async function createParent(
   const tenantId = user.tenantId;
   if (!tenantId) return { formError: "no-tenant" };
 
+  // "Créer une famille" (the parent who carries the new family code) and
+  // "Ajouter un parent à la famille" (from the family file): there, the
+  // e-mail and the password may be left empty — a parent without a login.
+  const rawMode = String(formData.get("mode") ?? "");
+  const mode: "parent" | "family" | "join" =
+    rawMode === "family" || rawMode === "join" ? rawMode : "parent";
+  const joinFamilyId = mode === "join" ? String(formData.get("familyId") ?? "").trim() : "";
+  const returnToUserId = String(formData.get("from") ?? "").trim();
+  if (mode === "join" && !joinFamilyId) return { formError: "no-family" };
+  const emailTyped = String(formData.get("email") ?? "").toLowerCase().trim();
+  const passwordTyped = String(formData.get("password") ?? "");
+  const loginOptional = mode !== "parent";
+  const noEmail = loginOptional && emailTyped === "";
+  const noPassword = loginOptional && passwordTyped === "";
+  // A password is a way to sign in WITH an e-mail: one without the other
+  // would be an account nobody can use.
+  if (noEmail && !noPassword) return { errors: { email: "neededForLogin" } };
+
   // Load the tenant's create-form config so we can apply the right
   // required-ness checks for built-in fields and pull out any custom
   // answers expected by this tenant.
@@ -270,8 +290,10 @@ export async function createParent(
   const parsed = createSchema.safeParse({
     firstName: String(formData.get("firstName") ?? "").trim() || undefined,
     lastName: String(formData.get("lastName") ?? "").trim() || undefined,
-    email: String(formData.get("email") ?? "").toLowerCase().trim(),
-    password: String(formData.get("password") ?? ""),
+    email: noEmail ? makePlaceholderEmail() : emailTyped,
+    // Validated only when one was typed; without one the account has no
+    // password (no login until the school sets one from "Accès").
+    password: noPassword ? "x".repeat(8) : passwordTyped,
     relation: String(formData.get("relation") ?? "").trim() || undefined,
     locale: String(formData.get("locale") ?? "fr"),
   });
@@ -293,7 +315,11 @@ export async function createParent(
     builtinErrors.firstName = "required";
   if (config.builtin.lastName === "required" && !parsed.data.lastName)
     builtinErrors.lastName = "required";
-  if (config.builtin.relation === "required" && !parsed.data.relation)
+  // In the family flows the relation decides who is père / mère: required.
+  if (
+    (config.builtin.relation === "required" || mode !== "parent") &&
+    !parsed.data.relation
+  )
     builtinErrors.relation = "required";
   if (
     config.builtin.locale === "required" &&
@@ -325,13 +351,26 @@ export async function createParent(
 
   let newId: string | undefined;
   let conflict = false;
+  let familyMissing = false;
   let linkedStudentId = "";
+  let redirectTo = "";
   await runWithTenant({ tenantId, slug: null }, async () => {
     const existing = await db.user.findFirst({
       where: { email: parsed.data.email },
     });
     if (existing) {
       conflict = true;
+      return;
+    }
+    // The family being completed, looked up inside this school only.
+    const joinFamily = joinFamilyId
+      ? await db.family.findUnique({
+          where: { id: joinFamilyId },
+          select: { id: true, code: true },
+        })
+      : null;
+    if (mode === "join" && !joinFamily) {
+      familyMissing = true;
       return;
     }
     // Tenant-scoped lookup: an id from another school matches nothing.
@@ -341,7 +380,7 @@ export async function createParent(
           select: { id: true },
         })
       : null;
-    const passwordHash = await bcrypt.hash(parsed.data.password, 10);
+    const passwordHash = noPassword ? null : await bcrypt.hash(parsed.data.password, 10);
     const created = await db.user.create({
       data: {
         tenantId,
@@ -355,7 +394,9 @@ export async function createParent(
           ) || null,
         passwordHash,
         role: "PARENT",
-        status: "ACTIVE",
+        // No password: the account exists for the school's records only and
+        // shows as "invited" until a password is set from "Accès".
+        status: noPassword ? "INVITED" : "ACTIVE",
         locale: parsed.data.locale ?? "fr",
         emailVerified: new Date(),
         customAnswers,
@@ -370,7 +411,39 @@ export async function createParent(
       },
       select: { id: true },
     });
-    if (linkStudent) {
+    if (joinFamily) {
+      // Added from the family file: the parent joins that code (a brand-new
+      // account has nothing of its own to lose) and is linked to the code's
+      // children that have no parent of the same relation yet.
+      try {
+        const joined = await joinGuardianToFamily(guardian.id, joinFamily.id);
+        if (joined.ok) {
+          await inheritHouseholdAnswers(created.id, joined.code);
+        } else {
+          console.error("[createParent] join family refused", joined.reason);
+          await ensureFamilyForGuardian(guardian.id);
+        }
+      } catch (err) {
+        console.error("[createParent] join family failed", err);
+        try {
+          const g = await db.guardian.findUnique({
+            where: { id: guardian.id },
+            select: { familyId: true },
+          });
+          if (g && !g.familyId) await giveGuardianOwnFamily(guardian.id);
+        } catch (err2) {
+          console.error("[createParent] fallback family failed", err2);
+        }
+      }
+      // Back to the family file it was opened from (a parent of that family).
+      const back = returnToUserId
+        ? await db.guardian.findFirst({
+            where: { userId: returnToUserId, familyId: joinFamily.id },
+            select: { userId: true },
+          })
+        : null;
+      redirectTo = `/admin/parents/${back?.userId ?? created.id}`;
+    } else if (linkStudent) {
       // The very first parent of a child is its "parent principal". A child
       // that already has parents keeps whatever it has: who is principal
       // there is the school's decision, not a side effect of adding one.
@@ -409,17 +482,29 @@ export async function createParent(
       linkedStudentId = linkStudent.id;
     } else {
       // A parent created on its own gets a family code of its own; linking a
-      // child later moves the parent under that child's code.
-      await ensureFamilyForGuardian(guardian.id);
+      // child later moves the parent under that child's code. "Créer une
+      // famille" is this same path: this parent carries the new code.
+      await ensureFamilyForGuardian(
+        guardian.id,
+        mode === "family" && parsed.data.lastName
+          ? { name: parsed.data.lastName }
+          : undefined,
+      );
+      if (mode === "family") redirectTo = `/admin/parents/${created.id}?created=family`;
     }
     newId = created.id;
   });
 
   if (conflict) return { errors: { email: "exists" } };
+  if (familyMissing) return { formError: "no-family" };
   revalidatePath("/admin/parents");
   if (linkedStudentId) {
     revalidatePath(`/students/${linkedStudentId}`);
     redirect(`/students/${linkedStudentId}`);
+  }
+  if (redirectTo) {
+    revalidatePath(redirectTo.split("?")[0]!);
+    redirect(redirectTo);
   }
   redirect(`/admin/parents/${newId}`);
 }
@@ -1169,6 +1254,166 @@ export async function changeFamilyCode(
       skipped: done.skipped,
       fromDars: done.fromDars,
     } as FamilyCodeResult;
+  });
+  if (result.ok) {
+    revalidatePath("/admin/parents", "layout");
+    revalidatePath("/students", "layout");
+  }
+  return result;
+}
+
+// ───────────── Family file: attach an existing parent account ─────────────
+
+export type FamilyCandidate = {
+  userId: string;
+  name: string;
+  /** Real e-mail, or "" for a parent recorded without one. */
+  email: string;
+  relation: string | null;
+  /** Family code the parent sits under today. */
+  code: string | null;
+  /** Children linked to that parent. */
+  children: number;
+};
+
+/**
+ * Parents the admin may attach to a family from its family file, searched by
+ * name or e-mail. Parents already under that code are left out.
+ */
+export async function searchParentsForFamily(
+  familyId: string,
+  query: string,
+): Promise<FamilyCandidate[]> {
+  const { user } = await requireModuleAccess("eleves", "write");
+  const tenantId = user.tenantId;
+  const q = query.trim();
+  if (!tenantId || q.length < 2) return [];
+  return runWithTenant({ tenantId, slug: null }, async () => {
+    const { realEmailOrEmpty } = await import("@/lib/placeholder-email");
+    const words = q.split(/\s+/).filter(Boolean).slice(0, 4);
+    const rows = await db.user.findMany({
+      where: {
+        role: "PARENT",
+        archived: false,
+        deletedAt: null,
+        ...(await staffIdentityGuard(user, tenantId)),
+        AND: [
+          ...words.map((w) => ({
+            OR: [
+              { firstName: { contains: w, mode: "insensitive" as const } },
+              { lastName: { contains: w, mode: "insensitive" as const } },
+              { name: { contains: w, mode: "insensitive" as const } },
+              { email: { contains: w, mode: "insensitive" as const } },
+            ],
+          })),
+          {
+            OR: [
+              { guardianProfile: null },
+              { guardianProfile: { OR: [{ familyId: null }, { NOT: { familyId } }] } },
+            ],
+          },
+        ],
+      },
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      take: 10,
+      select: {
+        id: true,
+        name: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        guardianProfile: {
+          select: {
+            relation: true,
+            family: { select: { code: true } },
+            _count: { select: { childLinks: true } },
+          },
+        },
+      },
+    });
+    return rows.map((r) => ({
+      userId: r.id,
+      name: joinName(r.firstName ?? "", r.lastName ?? "") || r.name || "—",
+      email: realEmailOrEmpty(r.email),
+      relation: r.guardianProfile?.relation ?? null,
+      code: r.guardianProfile?.family?.code ?? null,
+      children: r.guardianProfile?._count.childLinks ?? 0,
+    }));
+  });
+}
+
+export type AttachToFamilyResult =
+  | { ok: true; code: string; removedCode: string | null; linkedChildren: number }
+  | {
+      ok: false;
+      error:
+        | "not-found"
+        | "shared-code"
+        | "children-elsewhere"
+        | "open-dossier"
+        | "household-data";
+    };
+
+/**
+ * "Rattacher un parent existant" on the family file: the parent moves under
+ * this family's code (their own code is removed when it held nothing else)
+ * and is linked to the code's children that have no parent of that relation
+ * yet. Refused — and nothing changes — whenever the move would misfile
+ * something; the reason is shown to the admin.
+ */
+export async function attachParentToFamily(
+  familyId: string,
+  parentUserId: string,
+  relation: string,
+): Promise<AttachToFamilyResult> {
+  const { user } = await requireModuleAccess("eleves", "write");
+  const tenantId = user.tenantId;
+  if (!tenantId) return { ok: false, error: "not-found" };
+  const result = await runWithTenant({ tenantId, slug: null }, async () => {
+    const [target, family] = await Promise.all([
+      db.user.findFirst({
+        where: {
+          id: parentUserId,
+          role: "PARENT",
+          archived: false,
+          deletedAt: null,
+          ...(await staffIdentityGuard(user, tenantId)),
+        },
+        select: { id: true, guardianProfile: { select: { id: true, relation: true } } },
+      }),
+      db.family.findUnique({ where: { id: familyId }, select: { id: true } }),
+    ]);
+    if (!target || !family) return { ok: false, error: "not-found" } as const;
+    // An account that never had a parent record gets one; a parent with no
+    // relation recorded takes the one the admin is adding (père / mère).
+    const rel = relation.trim().slice(0, 40) || null;
+    let guardianId = target.guardianProfile?.id;
+    if (!guardianId) {
+      const g = await db.guardian.create({
+        data: { tenantId, userId: target.id, relation: rel },
+        select: { id: true },
+      });
+      guardianId = g.id;
+    } else if (!target.guardianProfile?.relation && rel) {
+      await db.guardian.update({ where: { id: guardianId }, data: { relation: rel } });
+    }
+    const joined = await joinGuardianToFamily(guardianId, family.id);
+    if (!joined.ok) return { ok: false, error: joined.reason } as const;
+    await inheritHouseholdAnswers(target.id, joined.code);
+    console.info("[attachParentToFamily]", {
+      tenantId,
+      by: user.id,
+      parent: target.id,
+      code: joined.code,
+      removedCode: joined.removedCode,
+      linkedChildren: joined.linkedChildren,
+    });
+    return {
+      ok: true,
+      code: joined.code,
+      removedCode: joined.removedCode,
+      linkedChildren: joined.linkedChildren,
+    } as const;
   });
   if (result.ok) {
     revalidatePath("/admin/parents", "layout");

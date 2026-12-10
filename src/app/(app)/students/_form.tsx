@@ -41,6 +41,7 @@ export function StudentForm({
   config,
   classes,
   classYear,
+  family,
 }: {
   action: (state: StudentFormState, formData: FormData) => Promise<StudentFormState>;
   initial?: StudentValues;
@@ -53,6 +54,23 @@ export function StudentForm({
    *  them: without it (edit form) the class picker is not shown. */
   classes?: Array<{ id: string; name: string }>;
   classYear?: string;
+  /**
+   * "Ajouter un enfant" from a family file: the child is created enrolled in
+   * a class of the active year, under that family code, and linked to the
+   * ticked parents — the parent principal (code carrier) always.
+   */
+  family?: {
+    id: string;
+    /** Family file to come back to. */
+    from: string;
+    note: string;
+    parents: Array<{
+      guardianId: string;
+      label: string;
+      principal: boolean;
+      checked: boolean;
+    }>;
+  };
 }) {
   const t = useTranslations("students");
   const tAdm = useTranslations("admissions");
@@ -64,6 +82,10 @@ export function StudentForm({
   );
 
   const mode = (k: StudentAllCreateKey): "required" | "optional" | "hidden" => {
+    // From a family file the child is enrolled: a class is needed, and the
+    // status is "Inscrit" (sent as a hidden field below).
+    if (family && k === "status") return "hidden";
+    if (family && k === "classId" && classes) return "required";
     if (isStudentRequiredKey(k)) return "required";
     if (k === "classId" && !classes) return "hidden";
     return config?.builtin[k] ?? "optional";
@@ -208,6 +230,51 @@ export function StudentForm({
 
   return (
     <form action={formAction} className="space-y-8">
+      {family ? (
+        <section className="space-y-3">
+          <input type="hidden" name="familyId" value={family.id} />
+          <input type="hidden" name="from" value={family.from} />
+          <input type="hidden" name="status" value="ENROLLED" />
+          <p className="rounded-md bg-[color:var(--color-surface-sunken)] px-3 py-2 text-sm text-[color:var(--color-foreground-muted)]">
+            {family.note}
+          </p>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-[color:var(--color-foreground)]">
+              {t("familyParentsLegend")}
+            </legend>
+            {family.parents.map((p) => (
+              <label
+                key={p.guardianId}
+                className="flex items-center gap-2 text-sm text-[color:var(--color-foreground)]"
+              >
+                {p.principal ? (
+                  <>
+                    <input type="hidden" name="parentId" value={p.guardianId} />
+                    <input type="checkbox" checked disabled className="size-4" />
+                  </>
+                ) : (
+                  <input
+                    type="checkbox"
+                    name="parentId"
+                    value={p.guardianId}
+                    defaultChecked={p.checked}
+                    className="size-4"
+                  />
+                )}
+                <span>
+                  {p.label}
+                  {p.principal ? (
+                    <span className="text-[color:var(--color-foreground-muted)]">
+                      {" "}
+                      ({t("familyParentPrincipal")})
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </section>
+      ) : null}
       {/* All standard fields (required + configurable) in admin order ── */}
       <section>
         <div className="space-y-4">{orderedFields.map(renderField)}</div>
@@ -230,7 +297,7 @@ export function StudentForm({
 
       <div className="flex items-center justify-end gap-2 border-t border-[color:var(--border)] pt-4">
         <a
-          href="/students"
+          href={family ? `/admin/parents/${family.from}` : "/students"}
           className="inline-flex items-center rounded-md border border-[color:var(--border)] px-4 py-2 text-sm font-medium transition hover:bg-[color:var(--muted)]"
         >
           {tCommon("cancel")}

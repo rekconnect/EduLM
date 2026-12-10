@@ -9,7 +9,7 @@ import {
   loadParentCreateConfig,
 } from "@/app/(app)/settings/_actions";
 import { DEFAULT_PARENT_CREATE_CONFIG } from "@/lib/parent-create-config";
-import { RESPONSABLE_RELATIONS } from "@/app/(app)/parent/inscriptions/[id]/edit/_section-responsable-lebanese";
+import { isResponsableRelation } from "@/lib/responsable-relations";
 import { joinName } from "@/lib/names";
 import { CreateParentForm } from "./_form";
 import { AttachExistingParent } from "./_attach-existing";
@@ -58,7 +58,7 @@ export default async function NewParentPage({
     joinFamily?.guardians[0]?.userId ??
     null;
   const joinRelation =
-    relation && (RESPONSABLE_RELATIONS as readonly string[]).includes(relation)
+    relation && isResponsableRelation(relation)
       ? relation
       : "mere";
   const createFamilyMode = !joinFamily && family === "1";
@@ -111,7 +111,7 @@ export default async function NewParentPage({
     <main className="mx-auto max-w-2xl space-y-6 px-6 py-10">
       <PageHeader
         title={
-          joinFamily
+          joinFamily && joinBack
             ? t("joinFamilyTitle", { code: joinFamily.code })
             : createFamilyMode
               ? t("newFamilyTitle")
@@ -138,7 +138,7 @@ export default async function NewParentPage({
       ) : null}
       <Card>
         <CardBody>
-          {joinFamily ? (
+          {joinFamily && joinBack ? (
             <h2 className="mb-4 text-sm font-semibold text-[color:var(--color-foreground)]">
               {t("joinFamilyNewAccount")}
             </h2>

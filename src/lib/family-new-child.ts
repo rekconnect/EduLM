@@ -44,8 +44,9 @@ export type NewChildParents = {
 
 /**
  * The parent principal is the one already principal for the family's other
- * children (the code carrier); in a family with no child yet, the parent
- * created first — the one "Créer une famille" started with.
+ * children (the code carrier), a former spouse excepted; in a family with no
+ * child yet, the parent created first — the one "Créer une famille" started
+ * with.
  *
  * Ticked by default: the principal, plus one parent of each other relation —
  * the current spouse rather than a former one when the code holds both (a
@@ -58,9 +59,13 @@ export function planNewChildParents(rows: readonly FamilyParentRow[]): NewChildP
       a.createdAt.getTime() - b.createdAt.getTime() ||
       a.guardianId.localeCompare(b.guardianId),
   );
+  // A former spouse (Dars "Actuel(le)" unticked) never carries a new child's
+  // code, even when she is principal of the older children.
+  const current = byAge.filter((r) => !isFormerSpouse(r));
+  const pool = current.length > 0 ? current : byAge;
   // Stable sort: among equals, the older account wins.
-  const mostPrincipal = [...byAge].sort((a, b) => b.principalOf - a.principalOf)[0]!;
-  const principal = mostPrincipal.principalOf > 0 ? mostPrincipal : byAge[0]!;
+  const mostPrincipal = [...pool].sort((a, b) => b.principalOf - a.principalOf)[0]!;
+  const principal = mostPrincipal.principalOf > 0 ? mostPrincipal : pool[0]!;
   const preselected = [principal.guardianId];
   const taken = new Set([relationKey(principal.relation)]);
   const ordered = [

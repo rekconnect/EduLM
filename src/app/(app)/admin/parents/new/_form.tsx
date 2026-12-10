@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
@@ -12,7 +12,7 @@ import {
   type ParentCreateConfig,
   parentCreateDefaultLabel,
 } from "@/lib/parent-create-config";
-import { RESPONSABLE_RELATIONS } from "@/app/(app)/parent/inscriptions/[id]/edit/_section-responsable-lebanese";
+import { RESPONSABLE_RELATIONS } from "@/lib/responsable-relations";
 import { createParent, type ParentFormState } from "../_actions";
 
 /**
@@ -78,6 +78,11 @@ export function CreateParentForm({
   const req = (k: ParentCreateBuiltinKey) =>
     config.builtin[k] === "required" || (k === "relation" && !!family);
   const loginOptional = !!family;
+  // A password needs an e-mail to sign in with: once one is typed, the
+  // e-mail becomes required (checked here rather than after a round trip
+  // that would clear the form).
+  const [passwordTyped, setPasswordTyped] = useState(false);
+  const emailRequired = !loginOptional || passwordTyped;
   const defaultRelation =
     family?.mode === "join" ? family.defaultRelation : family ? "pere" : "";
   const cancelHref =
@@ -179,7 +184,7 @@ export function CreateParentForm({
       <Field
         label={labels?.email ?? t("fieldEmail")}
         htmlFor="email"
-        required={!loginOptional}
+        required={emailRequired}
         hint={loginOptional ? t("fieldEmailOptionalHint") : undefined}
         error={
           state.errors?.email === "exists"
@@ -189,7 +194,7 @@ export function CreateParentForm({
               : state.errors?.email
         }
       >
-        <Input id="email" name="email" type="email" required={!loginOptional} />
+        <Input id="email" name="email" type="email" required={emailRequired} />
       </Field>
 
       <Field
@@ -205,6 +210,7 @@ export function CreateParentForm({
           type="text"
           required={!loginOptional}
           minLength={8}
+          onChange={(e) => setPasswordTyped(e.target.value !== "")}
         />
       </Field>
 

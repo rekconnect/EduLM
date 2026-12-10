@@ -415,10 +415,11 @@ export type JoinFamilyResult =
 
 /**
  * Put a parent under a family code from the family file ("Ajouter la mère",
- * "Rattacher un parent existant"), and link them to the children of that code
- * that have no parent of the same relation yet — the mother of a family whose
- * children only have their father. A child that already has a mother keeps
- * her: a second wife joining the code is not every child's mother.
+ * "Rattacher un parent existant"). A father or a mother is also linked to the
+ * code's current children (enrolled or prospect) that have no parent of that
+ * relation yet — the mother of a family whose children only have their
+ * father — never as their parent principal. A child that already has a mother
+ * keeps her: a second wife joining the code is not every child's mother.
  *
  * Refused, exactly as when linking a parent to a child, when moving the parent
  * would lose or misfile something (see `KeptReason`): their own code holds
@@ -505,12 +506,15 @@ export async function joinGuardianToFamily(
         await tx.family.deleteMany({ where: { id: oldFamilyId } });
       }
 
-      // Children of the code with no parent of this relation yet.
+      // Children of the code with no parent of this relation yet. Only a
+      // father or a mother is linked this way: a grandmother or a tutor is
+      // nobody's parent by default (link them from the child's page). Only
+      // the children still at the school, never a former pupil's record.
       let linkedChildren = 0;
       const ownRelation = relationKey(guardian.relation);
-      if (ownRelation) {
+      if (ownRelation === "pere" || ownRelation === "mere") {
         const kids = await tx.student.findMany({
-          where: { familyId },
+          where: { familyId, status: { in: ["ENROLLED", "PROSPECT"] } },
           select: {
             id: true,
             guardianLinks: {
@@ -524,13 +528,9 @@ export async function joinGuardianToFamily(
             continue;
           }
           await tx.studentGuardian.create({
-            data: {
-              studentId: k.id,
-              guardianId,
-              // A child with no parent at all gets this one as its principal,
-              // as when a parent is created from the child's page.
-              isPrimary: k.guardianLinks.length === 0,
-            },
+            // Never the principal: who carries a child's code is decided
+            // where the child is created, not by a parent joining later.
+            data: { studentId: k.id, guardianId, isPrimary: false },
           });
           linkedChildren++;
         }

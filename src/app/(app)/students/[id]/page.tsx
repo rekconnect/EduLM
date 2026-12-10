@@ -52,6 +52,7 @@ import {
 import { StudentIdentitySection, type StudentIdentity } from "./_identity-card";
 import { GuardianManager, type ParentOption } from "./_guardian-link";
 import { planFamilyRegroup } from "@/lib/family";
+import { realEmailOrEmpty } from "@/lib/placeholder-email";
 import { loadEntityFieldsConfig } from "../../settings/_actions";
 import { ArabicFicheView, type ArabicSection } from "./_arabic-view";
 
@@ -386,9 +387,9 @@ export default async function StudentDetailPage({
         ["Étage", fatherCa.adresse_etage ?? ""],
         ["Place détails", student.family?.addressHood || fatherCa.adresse_place || ""],
         ["Boîte postale", fatherCa.adresse_bp ?? ""],
-        ["E-mail du père", pereLink?.guardian.user.email ?? ""],
+        ["E-mail du père", realEmailOrEmpty(pereLink?.guardian.user.email)],
         ["Ville (père)", fatherCa.adresse_village ?? ""],
-        ["E-mail de la mère", mereLink?.guardian.user.email ?? ""],
+        ["E-mail de la mère", realEmailOrEmpty(mereLink?.guardian.user.email)],
       ] as Array<[string, string]>
     ).filter(([, v]) => v.trim() !== "");
 
@@ -676,7 +677,7 @@ export default async function StudentDetailPage({
             guardianId: l.guardianId,
             parentUserId: l.guardian.userId,
             name: l.guardian.user.name,
-            email: l.guardian.user.email,
+            email: realEmailOrEmpty(l.guardian.user.email),
             isPrimary: l.isPrimary,
             details: guardianDetails(l),
           }))}

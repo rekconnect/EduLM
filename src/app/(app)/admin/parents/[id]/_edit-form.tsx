@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useEditTab } from "@/components/fiche/edit-tabs";
 import { Input, Select } from "@/components/ui/input";
 import { Field, FormRow } from "@/components/ui/field";
-import { RESPONSABLE_RELATIONS } from "@/app/(app)/parent/inscriptions/[id]/edit/_section-responsable-lebanese";
+import { RESPONSABLE_RELATIONS } from "@/lib/responsable-relations";
 import type { ParentFormState } from "../_actions";
 
 const LOCALES = ["fr", "en", "ar"] as const;
@@ -171,7 +171,8 @@ export function EditParentForm({
       <Field
         label={labels?.email ?? t("fieldEmail")}
         htmlFor="email"
-        required
+        required={initial.email !== ""}
+        hint={initial.email === "" ? t("noEmailEditHint") : undefined}
         error={emailError}
       >
         <Input
@@ -179,7 +180,7 @@ export function EditParentForm({
           name="email"
           type="email"
           defaultValue={initial.email}
-          required
+          required={initial.email !== ""}
         />
       </Field>
 

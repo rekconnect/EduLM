@@ -9,12 +9,8 @@ import { StudentForm } from "../_form";
 import { loadFamilyParentRows } from "@/lib/family";
 import { planNewChildParents } from "@/lib/family-new-child";
 import { joinName, splitLegacyName } from "@/lib/names";
-
-const RELATION_LABELS_FR: Record<string, string> = {
-  pere: "Père",
-  mere: "Mère",
-  tuteur: "Tuteur",
-};
+import { relationKey } from "@/lib/family-new-child";
+import { isResponsableRelation } from "@/lib/responsable-relations";
 
 export default async function NewStudentPage({
   searchParams,
@@ -26,6 +22,7 @@ export default async function NewStudentPage({
   return withModuleSession("eleves", "write", async () => {
     const t = await getTranslations("students");
     const tCommon = await getTranslations("common");
+    const tDossier = await getTranslations("dossierForms");
     const config = await loadStudentCreateConfig();
     // The class picker offers the classes of the ACTIVE school year: placing
     // the pupil there is what makes them appear in the Élèves list.
@@ -70,9 +67,11 @@ export default async function NewStudentPage({
             parents: familyParents
               .map((r) => {
                 const n = nameOf(r);
-                const rel = r.relation
-                  ? (RELATION_LABELS_FR[r.relation.toLowerCase()] ?? r.relation)
-                  : "";
+                // "Père" (imported) and "pere" are the same key.
+                const key = relationKey(r.relation);
+                const rel = isResponsableRelation(key)
+                  ? tDossier(`responsable.relations.${key}` as never)
+                  : (r.relation ?? "");
                 return {
                   guardianId: r.guardianId,
                   label: [rel, joinName(n.first, n.last)].filter(Boolean).join(" · ") || "—",
@@ -91,6 +90,14 @@ export default async function NewStudentPage({
         />
         <Card>
           <CardBody>
+            {familyProp && classes.length === 0 ? (
+              // From a family file the child is enrolled in a class of the
+              // active year: without one, say so instead of a form that
+              // cannot be sent.
+              <p className="text-sm text-[color:var(--color-foreground-muted)]">
+                {t("familyNoClasses")}
+              </p>
+            ) : (
             <StudentForm
               action={createStudent}
               submitLabel={tCommon("create")}
@@ -104,6 +111,7 @@ export default async function NewStudentPage({
                   : undefined
               }
             />
+            )}
           </CardBody>
         </Card>
       </main>

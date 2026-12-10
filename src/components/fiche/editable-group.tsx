@@ -1,10 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { Fragment, useState, useTransition } from "react";
 import { Pencil, Check, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Input, Select, Textarea } from "@/components/ui/input";
-import { evaluateDisableIf, evaluateShowIf, type FieldDef } from "@/lib/entity-fields";
+import {
+  evaluateDisableIf,
+  evaluateShowIf,
+  withSubheadings,
+  type FieldDef,
+} from "@/lib/entity-fields";
 import { CLASS_FIELD_KEY } from "@/lib/class-field";
 
 type ClassOption = { id: string; name: string };
@@ -182,9 +187,13 @@ export function EditableGroup({
         f.key === CLASS_FIELD_KEY && classOptions
           ? (classOptions.find((c) => c.id === own)?.name ?? displayValues?.[f.key] ?? "")
           : own || displayValues?.[f.key] || "";
-      return [f.label, f.type === "yes_no" ? YESNO(raw) : raw] as [string, string];
+      return {
+        label: f.label,
+        value: f.type === "yes_no" ? YESNO(raw) : raw,
+        subheading: f.subheading,
+      };
     })
-    .filter(([, v]) => v && v.trim().length > 0);
+    .filter((r) => r.value && r.value.trim().length > 0);
 
   return (
     <div className="space-y-2">
@@ -227,29 +236,54 @@ export function EditableGroup({
 
       {editing ? (
         <div dir={rtl ? "rtl" : undefined} className="grid gap-3 sm:grid-cols-2">
-          {visible.map((f) => (
-            <EditField
-              key={f.key}
-              field={f}
-              value={values[f.key] ?? ""}
-              onChange={(v) => set(f.key, v)}
-              classOptions={classOptions}
-              disabled={evaluateDisableIf(f, ruleValues)}
-            />
+          {withSubheadings(visible).map(({ field: f, heading }) => (
+            <Fragment key={f.key}>
+              {heading ? <GroupSubheading text={heading} /> : null}
+              <EditField
+                field={f}
+                value={values[f.key] ?? ""}
+                onChange={(v) => set(f.key, v)}
+                classOptions={classOptions}
+                disabled={evaluateDisableIf(f, ruleValues)}
+              />
+            </Fragment>
           ))}
         </div>
       ) : readRows.length === 0 ? (
         <p className="text-sm text-[color:var(--color-foreground-subtle)]">—</p>
       ) : (
         <dl dir={rtl ? "rtl" : undefined} className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
-          {readRows.map(([label, value]) => (
-            <div key={label} className="min-w-0">
-              <dt className="text-xs text-[color:var(--color-foreground-muted)]">{label}</dt>
-              <dd className="truncate text-sm font-medium text-[color:var(--color-foreground)]">{value}</dd>
-            </div>
+          {withSubheadings(readRows).map(({ field: r, heading }) => (
+            <Fragment key={r.label}>
+              {heading ? (
+                // Inside a <dl> a heading must still be a dt group.
+                <div className="sm:col-span-2">
+                  <dt className={SUBHEADING_CLASS}>
+                    <bdi>{heading}</bdi>
+                  </dt>
+                </div>
+              ) : null}
+              <div className="min-w-0">
+                <dt className="text-xs text-[color:var(--color-foreground-muted)]">{r.label}</dt>
+                <dd className="truncate text-sm font-medium text-[color:var(--color-foreground)]">{r.value}</dd>
+              </div>
+            </Fragment>
           ))}
         </dl>
       )}
+    </div>
+  );
+}
+
+const SUBHEADING_CLASS =
+  "border-b border-[color:var(--color-border-subtle)] pb-1 pt-1 text-xs font-semibold text-[color:var(--color-foreground)]";
+
+/** Sub-title inside a block (full row; aligned with the block, <bdi> keeps the
+ *  text's own direction; no letter spacing, which breaks Arabic joining). */
+function GroupSubheading({ text }: { text: string }) {
+  return (
+    <div className={`${SUBHEADING_CLASS} sm:col-span-2`}>
+      <bdi>{text}</bdi>
     </div>
   );
 }

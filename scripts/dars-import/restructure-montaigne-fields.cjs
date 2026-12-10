@@ -6,6 +6,13 @@
 const { PrismaClient } = require("@prisma/client");
 const p = new PrismaClient();
 const CONFIRM = process.argv.includes("--confirm");
+// SUPERSEDED 2026-12-10: the registre trio now lives in Info Arabe under the
+// sub-title "معلومات خاصة" (parent-fields-2026-12.ts --arabic-sections). Writing
+// with this script would move it into "Adresse de registre".
+if (CONFIRM) {
+  console.error("Script remplacé (2026-12-10) : il remettrait le registre dans « Adresse de registre ». Écriture refusée.");
+  process.exit(1);
+}
 const slug = "montaigne";
 
 function catId(cfg, name) {

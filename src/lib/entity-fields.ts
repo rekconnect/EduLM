@@ -217,6 +217,12 @@ export type FieldDef = {
   key: string;
   label: string;
   hint?: string;
+  /**
+   * Sub-title inside the category (e.g. "معلومات خاصة" / "عنوان" in Info
+   * Arabe). Shown above the first field of a run of consecutive fields that
+   * share it; free text entered by the school, not an i18n key.
+   */
+  subheading?: string;
   type: FieldType;
   required: boolean;
   /** Only meaningful for type=select. */
@@ -368,6 +374,10 @@ export function parseEntityFieldsConfig(raw: unknown): EntityFieldsConfig {
           key: f.key,
           label: f.label,
           hint: f.hint,
+          subheading:
+            typeof f.subheading === "string" && f.subheading.trim()
+              ? f.subheading.trim().slice(0, 120)
+              : undefined,
           type: f.type,
           required: f.required ?? false,
           options: Array.isArray(f.options) ? f.options : undefined,
@@ -588,6 +598,24 @@ export function fieldPrefillBlank(
   opts: { renewal: boolean },
 ): boolean {
   return opts.renewal && f.renewalPrefill === "blank";
+}
+
+/**
+ * Pair each field (already filtered and in display order) with the sub-title
+ * to draw above it: its `subheading` when that differs from the previous
+ * field's, else null. A field without a sub-title after a titled run gets
+ * no heading; it simply follows.
+ */
+export function withSubheadings<T extends { subheading?: string }>(
+  fields: readonly T[],
+): Array<{ field: T; heading: string | null }> {
+  let prev: string | undefined;
+  return fields.map((field) => {
+    const cur = field.subheading?.trim() || undefined;
+    const heading = cur && cur !== prev ? cur : null;
+    prev = cur;
+    return { field, heading };
+  });
 }
 
 /** Group fields by category id, preserving the configured order within each. */

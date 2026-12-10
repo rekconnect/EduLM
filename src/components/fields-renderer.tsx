@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { FileText, Pencil, Plus, Trash2 } from "lucide-react";
 import { Field, FormRow } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import {
   evaluateShowIf,
   evaluateDisableIf,
   fieldsByCategory,
+  withSubheadings,
   type EntityFieldsConfig,
   type FieldDef,
   type SubFieldDef,
@@ -269,8 +270,12 @@ export function FieldsRenderer({
                 columns === 2 ? "grid gap-4 sm:grid-cols-2" : "space-y-4"
               }
             >
-              {fields.map((f) =>
-                onEditField ? (
+              {withSubheadings(fields).map(({ field: f, heading }) => (
+                <Fragment key={f.id}>
+                {heading ? (
+                  <FieldSubheading text={heading} wide={columns === 2} />
+                ) : null}
+                {onEditField ? (
                   <div key={f.id} className="group/edit relative">
                     <button
                       type="button"
@@ -325,13 +330,32 @@ export function FieldsRenderer({
                     unlockBound={unlockBound}
                     keepUnlisted={keepUnlistedValues}
                   />
-                ),
-              )}
+                )}
+                </Fragment>
+              ))}
             </div>
           </section>
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Sub-title inside a category. Free text typed by the school (often Arabic):
+ * the block aligns with the form around it, <bdi> keeps the text's own
+ * direction; no uppercase / letter spacing, which would break Arabic joining.
+ */
+function FieldSubheading({ text, wide }: { text: string; wide: boolean }) {
+  return (
+    <h4
+      className={
+        "border-b border-[color:var(--color-border-subtle)] pb-1 pt-2 text-sm font-semibold text-[color:var(--color-foreground)]" +
+        (wide ? " sm:col-span-2" : "")
+      }
+    >
+      <bdi>{text}</bdi>
+    </h4>
   );
 }
 

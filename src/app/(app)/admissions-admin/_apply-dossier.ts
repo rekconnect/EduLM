@@ -73,6 +73,8 @@ export async function applyDossierToStudent(
     parentAnswers: unknown;
     submittedByUserId: string;
     submitterEmail?: string | null;
+    /** Application.submitterRelation as declared on the form (pere / mere / …). */
+    submitterRelation?: string | null;
     contacts: ContactRow[];
     childPlaceOfBirthAr?: string | null;
     childCivil?: ChildCivil;
@@ -276,8 +278,11 @@ export async function applyDossierToStudent(
     ca.isLebanese = civil.isLebanese ? "yes" : "no";
   }
 
-  // Responsable resolution — the row for the submitting account (match by
-  // email, else Père, else first). Reused below for the User/Guardian writes.
+  // Responsable resolution — the row for the submitting account: match by
+  // e-mail, else by the account's own relation (père → PERE row, mère → MERE).
+  // No "else the Père row" fallback: that wrote the father's whole profile
+  // (registre, Arabic names…) onto a mother who submitted. No match → the
+  // account's profile is left as it is. Reused below for the User/Guardian writes.
   const submitterEmail = (opts.submitterEmail ?? "").trim().toLowerCase();
   const responsables = Array.isArray(opts.responsables) ? opts.responsables : [];
   const caOf = (r: ResponsableRow): Record<string, string> => {
@@ -289,16 +294,43 @@ export async function applyDossierToStudent(
     }
     return out;
   };
+  const submitterGuardian = await tx.guardian.findUnique({
+    where: { userId: opts.submittedByUserId },
+    select: { relation: true },
+  });
+  const kindByRelation: Record<string, string> = {
+    pere: "PERE",
+    mere: "MERE",
+    tuteur: "TUTEUR",
+    autre: "AUTRE",
+    parent: "AUTRE",
+  };
+  // Stored as "pere" / "mere" and, on older rows, "Père" / "Mère".
+  const relKey = (r: string | null | undefined) =>
+    (r ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const ownKind =
+    kindByRelation[relKey(opts.submitterRelation)] ??
+    kindByRelation[relKey(submitterGuardian?.relation)];
+  const byOwnKind = ownKind ? responsables.filter((r) => r.kind === ownKind) : [];
   const submitterResp =
     responsables.find((r) => caOf(r).email?.toLowerCase() === submitterEmail && submitterEmail) ??
-    responsables.find((r) => r.kind === "PERE") ??
-    responsables[0] ??
+    (byOwnKind.length === 1 ? byOwnKind[0] : undefined) ??
+    // A dossier with a single card whose kind does not contradict the
+    // account's own relation (a mother is never given a lone Père card).
+    (responsables.length === 1 &&
+    (!ownKind || ownKind === "AUTRE" || responsables[0]!.kind === ownKind)
+      ? responsables[0]
+      : undefined) ??
     null;
   const submitterCa = submitterResp ? caOf(submitterResp) : {};
+  // The child's sijill (registre) and community follow the FATHER: seed the
+  // inherited student fields from the Père row first, whoever submitted.
+  const pereResp = responsables.find((r) => r.kind === "PERE") ?? null;
+  const inheritCa = pereResp ? caOf(pereResp) : submitterCa;
 
   // Configurable "inherit from the father" bindings. Any student field with
   // `inheritParentKey` set seeds its value from the father's answer for that
-  // parent key (submitterCa is resolved father-first above), only when the
+  // parent key (inheritCa: the Père row when there is one), only when the
   // student has no value of its own. In Lebanon the child shares the family
   // sijill (registre) and community/religion — those two fields ship with this
   // binding configured, and the admin can add more from Réglages → Champs.
@@ -312,7 +344,7 @@ export async function applyDossierToStudent(
   );
   for (const f of studentCfg.fields) {
     const pk = f.inheritParentKey?.trim();
-    if (pk && !ca[f.key] && submitterCa[pk]) ca[f.key] = submitterCa[pk];
+    if (pk && !ca[f.key] && inheritCa[pk]) ca[f.key] = inheritCa[pk];
   }
 
   // Previous school (dossier) → Student.previousSchool column when the accept

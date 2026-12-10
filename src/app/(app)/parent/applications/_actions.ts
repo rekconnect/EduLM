@@ -1149,6 +1149,12 @@ export async function startRenewal(formData: FormData): Promise<void> {
       },
     });
 
+    // That dossier may have been filled by the OTHER parent: its submitter
+    // identity and legacy parentAnswers blob are then theirs, not this
+    // account's (the bridge would merge them into this account on
+    // acceptance). Carry them only when this account submitted it.
+    const priorIsMine = priorApp?.submittedByUserId === user.id;
+
     // Family contact columns from the most-recent application of this parent.
     const prior = await getPriorFamilyInfo(user.id);
 
@@ -1254,14 +1260,17 @@ export async function startRenewal(formData: FormData): Promise<void> {
         childIsLebanese: priorApp?.childIsLebanese ?? (lebanese ? true : null),
         childPassportLebanese: priorApp?.childPassportLebanese ?? null,
         // ── Responsable identity carried from the prior dossier ──
-        submitterRelation: priorApp?.submitterRelation ?? submitterRelation,
-        submitterIsLebanese: priorApp?.submitterIsLebanese ?? null,
-        submitterPassportLebanese: priorApp?.submitterPassportLebanese ?? null,
-        submitterNationality: priorApp?.submitterNationality ?? null,
-        submitterNationality2: priorApp?.submitterNationality2 ?? null,
+        submitterRelation:
+          (priorIsMine ? priorApp?.submitterRelation : null) ?? submitterRelation,
+        submitterIsLebanese: priorIsMine ? (priorApp?.submitterIsLebanese ?? null) : null,
+        submitterPassportLebanese: priorIsMine
+          ? (priorApp?.submitterPassportLebanese ?? null)
+          : null,
+        submitterNationality: priorIsMine ? (priorApp?.submitterNationality ?? null) : null,
+        submitterNationality2: priorIsMine ? (priorApp?.submitterNationality2 ?? null) : null,
         monoParental: priorApp?.monoParental ?? false,
         // ── Custom answers + dossier carried over ──
-        ...(priorApp?.parentAnswers != null
+        ...(priorIsMine && priorApp?.parentAnswers != null
           ? { parentAnswers: priorApp.parentAnswers as Prisma.InputJsonValue }
           : Object.keys(submitterAnswers).length
             ? { parentAnswers: submitterAnswers as Prisma.InputJsonValue }
